@@ -32,7 +32,7 @@ def render_grok_build_agents(args: argparse.Namespace, context: dict[str, object
         if args.adoption_mode == "existing"
         else "This is a new-project draft. Verify that the project's own run commands and document structure are correct."
     )
-    smoke_check = context['smoke_check_command']
+    smoke_check = str(context['smoke_check_command'])
     if "TODO" in smoke_check:
         if context['primary_stack'] == 'python':
             smoke_check = "python3 --version"

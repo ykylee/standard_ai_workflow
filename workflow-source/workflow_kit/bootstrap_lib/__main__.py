@@ -24,6 +24,7 @@ import re
 import sys
 from datetime import date
 from pathlib import Path
+from typing import TextIO
 
 # ---------------------------------------------------------------------------
 # Path setup (must run before importing workflow_kit or bootstrap_lib submodules)
@@ -55,8 +56,6 @@ if os.environ.get("BOOTSTRAP_LIB_NO_SOURCE"):
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from workflow_kit.common.workflow_state import build_workflow_state_payload  # noqa: E402
-
 from workflow_kit.bootstrap_lib.discovery import (  # noqa: E402
     COMMON_NODE_DEPS,
     COMMON_PYTHON_DEPS,
@@ -64,47 +63,24 @@ from workflow_kit.bootstrap_lib.discovery import (  # noqa: E402
     HARNESS_PYTHON_DEPS,
     IGNORED_DIRS,
     detect_package_scripts,
-    global_snippet_sources as _global_snippet_sources,
     guess_run_command,
     iter_repo_files,
-    value_or_inferred,
+)
+from workflow_kit.bootstrap_lib.discovery import (  # noqa: E402
+    global_snippet_sources as _global_snippet_sources,
 )
 from workflow_kit.bootstrap_lib.harnesses import (  # noqa: E402
     HARNESS_FILE_BUILDERS,
     HARNESS_SPECS,
     SUPPORTED_HARNESSES,
-    register_harness_builder,
-    spec_for,
 )
 from workflow_kit.bootstrap_lib.harnesses.renderers import (  # noqa: E402
     render_antigravity_agents,
     render_codex_agents,
-    render_codex_config_example,
-    render_minimax_code_worker,
-    render_minimax_config_example,
-    render_minimax_doc_worker,
-    render_minimax_orchestrator,
-    render_minimax_validation_worker,
-    render_minimax_worker,
     render_minimax_agents,
-    render_opencode_agent,
-    render_opencode_code_worker_agent,
-    render_opencode_config,
-    render_opencode_doc_worker_agent,
-    render_opencode_skill,
-    render_opencode_validation_worker_agent,
-    render_opencode_worker_agent,
-    write_antigravity_harness_files,
-    write_codex_harness_files,
-    write_minimax_code_harness_files,
-    write_opencode_harness_files,
-    write_pi_dev_harness_files,
 )
 from workflow_kit.bootstrap_lib.mcp import (  # noqa: E402
     write_mcp_config_files,
-)
-from workflow_kit.bootstrap_lib.wiki import (  # noqa: E402
-    write_wiki_files,
 )
 from workflow_kit.bootstrap_lib.paths import (  # noqa: E402
     HarnessDefinition,
@@ -115,7 +91,6 @@ from workflow_kit.bootstrap_lib.paths import (  # noqa: E402
     minimax_agents_path,
 )
 from workflow_kit.bootstrap_lib.renderers import (  # noqa: E402
-    load_template,
     render_assessment,
     render_backlog_index,
     render_daily_backlog,
@@ -125,17 +100,20 @@ from workflow_kit.bootstrap_lib.renderers import (  # noqa: E402
     render_readme,
     render_session_handoff,
 )
+from workflow_kit.bootstrap_lib.wiki import (  # noqa: E402
+    write_wiki_files,
+)
 from workflow_kit.bootstrap_lib.writes import (  # noqa: E402
     build_manifest,
     copy_core_docs,
     drain_file_actions,
-    set_create_only,
-    set_only_paths,
     only_paths_enabled,
     rel,
+    set_create_only,
+    set_only_paths,
     write_text,
 )
-
+from workflow_kit.common.workflow_state import build_workflow_state_payload  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Module-level constants
@@ -462,8 +440,8 @@ def selected_harnesses(args: argparse.Namespace) -> list[str]:
 def prompt_for_harnesses(
     selected: list[str] | None = None,
     *,
-    input_stream=None,
-    output_stream=None,
+    input_stream: TextIO | None = None,
+    output_stream: TextIO | None = None,
 ) -> list[str]:
     """Interactively ask the user to pick one or more harness overlays.
 
@@ -473,7 +451,6 @@ def prompt_for_harnesses(
     (defaulting to an empty list on first call). ``a`` selects every harness,
     ``q`` aborts the picker and returns the existing ``selected`` value.
     """
-    from workflow_kit.bootstrap_lib.harnesses import HARNESS_SPECS  # local import: keep top-level lean
 
     # Late-bind default streams so monkey-patching sys.stdin/stdout (e.g. in
     # tests) is observed at call time, not at import time.
@@ -619,9 +596,11 @@ def update_dependencies(
                 )
                 updated_files.append(rel(package_json, target_root))
         except (json.JSONDecodeError, KeyError):
-            context["analysis_summary"].append(
-                "Warning: Could not parse package.json for dependency updates."
-            )
+            summary = context.get("analysis_summary")
+            if isinstance(summary, list):
+                summary.append(
+                    "Warning: Could not parse package.json for dependency updates."
+                )
 
     # 3. Handle pyproject.toml / other managers with hints
     if (target_root / "pyproject.toml").exists():
@@ -633,9 +612,11 @@ def update_dependencies(
                 )
             )
         )
-        context["analysis_summary"].append(
-            f"Note: `pyproject.toml` detected. Recommended: `uv add {' '.join(needed_python)}` or equivalent."
-        )
+        summary = context.get("analysis_summary")
+        if isinstance(summary, list):
+            summary.append(
+                f"Note: `pyproject.toml` detected. Recommended: `uv add {' '.join(needed_python)}` or equivalent."
+            )
 
     return updated_files
 
@@ -875,7 +856,7 @@ def write_harness_files(
     args: argparse.Namespace,
     paths: Paths,
     context: dict[str, object],
-) -> dict[str, str]:
+) -> tuple[dict[str, str], list[dict[str, str]]]:
     """Write all harness-specific overlay files and return a {key: path} map.
 
     The harness overlay files are written in two passes:
@@ -896,7 +877,7 @@ def write_harness_files(
     actions: list[dict[str, str]] = []
     harnesses = selected_harnesses(args)
 
-    def _w(path, content):
+    def _w(path: Path, content: str) -> None:
         actions.append(
             write_text(path, content, force=args.force, rel_to=paths.target_root)
         )
@@ -931,10 +912,12 @@ def write_harness_files(
             shares_with_codex = "codex_agents" in generated
             if shares_with_codex:
                 _w(pi_agents, pi_dev_agents_supplement(args, context, base=pi_agents.read_text(encoding="utf-8")))
-                context.setdefault("warnings", []).append(  # type: ignore[union-attr]
-                    "codex/opencode 와 pi-dev 가 모두 root `AGENTS.md` 를 진입점으로 쓴다. "
-                    "덮어쓰지 않고 pi-dev 전용 장을 이어 붙였다 — 파일 하나가 두 하네스를 함께 섬긴다."
-                )
+                warnings_list = context.setdefault("warnings", [])
+                if isinstance(warnings_list, list):
+                    warnings_list.append(
+                        "codex/opencode 와 pi-dev 가 모두 root `AGENTS.md` 를 진입점으로 쓴다. "
+                        "덮어쓰지 않고 pi-dev 전용 장을 이어 붙였다 — 파일 하나가 두 하네스를 함께 섬긴다."
+                    )
             else:
                 _w(pi_agents, render_pi_dev_agents(args, context))
             generated["pi_dev_agents"] = str(pi_agents)
@@ -1032,7 +1015,7 @@ def main() -> int:
     if os.environ.get("SAW_EXPORT_MODE") == "ephemeral":
         # Skip the dependency-manifest mutation step in write_dependencies
         # by tagging the args object the downstream code reads.
-        setattr(args, "_export_ephemeral", True)
+        args._export_ephemeral = True
 
     harness_files: dict[str, str] = {}
     dependency_files: list[str] = []
@@ -1063,11 +1046,13 @@ def main() -> int:
             if SOURCE_ROOT is None:
                 # Wheel install without bundled data: skip core-docs copy
                 # but record it as a manifest warning so users notice.
-                context.setdefault("warnings", []).append(
-                    "--copy-core-docs requested but core docs are not bundled "
-                    "in the installed wheel. To copy them, install from source: "
-                    "git clone … && pip install -e workflow-source/"
-                )
+                warnings_list = context.setdefault("warnings", [])
+                if isinstance(warnings_list, list):
+                    warnings_list.append(
+                        "--copy-core-docs requested but core docs are not bundled "
+                        "in the installed wheel. To copy them, install from source: "
+                        "git clone … && pip install -e workflow-source/"
+                    )
             else:
                 core_actions = copy_core_docs(
                     paths,

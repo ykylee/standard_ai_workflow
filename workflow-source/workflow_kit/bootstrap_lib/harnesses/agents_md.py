@@ -32,8 +32,8 @@ def render_antigravity_agents(args: argparse.Namespace, paths: Paths, context: d
         else "This is a new-project draft. Verify that the project's own run commands and document structure are correct."
     )
     # Ensure smoke check has a sensible default if still TODO
-    smoke_check = context['smoke_check_command']
-    if "TODO"in smoke_check:
+    smoke_check = str(context['smoke_check_command'])
+    if "TODO" in smoke_check:
         if context['primary_stack'] == 'python':
             smoke_check = "python3 --version"
         elif context['primary_stack'] == 'node':
@@ -103,8 +103,8 @@ def render_codex_agents(args: argparse.Namespace, paths: Paths, context: dict[st
         else "This is a new-project draft. Verify that the project's own run commands and document structure are correct."
     )
     # Ensure smoke check has a sensible default if still TODO
-    smoke_check = context['smoke_check_command']
-    if "TODO"in smoke_check:
+    smoke_check = str(context['smoke_check_command'])
+    if "TODO" in smoke_check:
         if context['primary_stack'] == 'python':
             smoke_check = "python3 --version"
         elif context['primary_stack'] == 'node':

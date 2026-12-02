@@ -276,7 +276,7 @@ def render_codewhale_skill(args: argparse.Namespace, context: dict[str, object])
     규칙은 의도적으로 제외.
     """
     # Ensure smoke check has a sensible default
-    smoke_check = context['smoke_check_command']
+    smoke_check = str(context['smoke_check_command'])
     if "TODO" in smoke_check:
         if context['primary_stack'] == 'python':
             smoke_check = "python3 --version"
@@ -406,7 +406,7 @@ def write_codewhale_harness_files(
 def write_mavis_harness_files(
     args: argparse.Namespace,
     paths: Paths,
-    context: dict,
+    context: dict[str, object],
 ) -> dict[str, str]:
     """mavis 데스크탑 런타임 — project-local 산출물 0.
 

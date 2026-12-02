@@ -340,11 +340,8 @@ exclude = [
 module = "workflow_kit.tools.*"
 ignore_errors = true
 
-# v1.1.8 2단계 (TASK-2026-08-12-main-007): bootstrap_lib 도 같은 이유 —
-# top-level 시절부터 strict 밖이었고, 격상은 별건.
-[[tool.mypy.overrides]]
-module = "workflow_kit.bootstrap_lib.*"
-ignore_errors = true
+# v1.1.8 2단계 (TASK-2026-08-12-main-007): bootstrap_lib 도 같은 이유였으나,
+# 2026-12-02 (TASK-2026-12-02-claude-plex-001) 에 18개 파일 43건 오류를 해소해 strict 로 승격했다.
 
 # v0.8.0+ 단계적 strict 격상 — non-public-surface module 은 v0.8.x~0.9.0 에서 단계적 격상.
 # 현재 v0.8.0 은 workflow_kit/__init__.py 의 public API 만 strict clean.

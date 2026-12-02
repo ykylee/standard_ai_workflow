@@ -26,9 +26,7 @@ full policy.
 
 from __future__ import annotations
 
-import json
 import shutil
-from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -36,12 +34,12 @@ from workflow_kit.bootstrap_lib.paths import Paths
 from workflow_kit.upgrade_diff import (
     Action,
     Decision,
+    content_hash,
     decide_action,
     is_path_preserved,
     stamp_marker,
     suffix_marker_supported,
 )
-
 
 # Resolved kit version used as the per-file marker's version. Set
 # lazily so a unit test can monkey-patch ``workflow_kit.__version__``.
@@ -518,7 +516,8 @@ def build_manifest(
     # Python backend + Go service + Node frontend) don't get reduced to
     # ``primary_stack`` alone. ``multi_stack`` is a convenience boolean for
     # downstream tools.
-    stack_labels: list[str] = list(context.get("stack_labels", []) or [])
+    raw_stack_labels = context.get("stack_labels")
+    stack_labels: list[str] = list(raw_stack_labels) if isinstance(raw_stack_labels, list) else []
     multi_stack = len(stack_labels) > 1
 
     # Bucket the file actions for an at-a-glance summary.
@@ -533,7 +532,8 @@ def build_manifest(
         _ACTION_BUCKET[action]: [] for action in Action
     }
     for fa in file_actions or []:
-        bucket = _ACTION_BUCKET.get(fa.get("action"))
+        action_val = fa.get("action")
+        bucket = _ACTION_BUCKET.get(action_val) if action_val is not None else None
         if bucket is not None:
             file_actions_summary[bucket].append(fa)
 
@@ -548,7 +548,7 @@ def build_manifest(
         "stack_labels": stack_labels,
         "multi_stack": multi_stack,
         "analysis_summary": context.get("analysis_summary", []),
-        "warnings": list(context.get("warnings", []) or []),
+        "warnings": list(raw_warnings) if isinstance(raw_warnings := context.get("warnings"), list) else [],
         "generated_files": generated_files,
         "generated_harness_files": harness_files,
         "updated_dependency_files": dependency_files or [],

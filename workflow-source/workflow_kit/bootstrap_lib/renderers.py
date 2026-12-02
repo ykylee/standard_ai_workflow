@@ -13,8 +13,8 @@ Templates live in ``workflow-source/templates/`` and are loaded with
 from __future__ import annotations
 
 import argparse
-import re
 import os
+import re
 from pathlib import Path
 
 #: Filesystem root of the bootstrap kit (the directory that ships ``templates/`` etc.).
@@ -184,7 +184,8 @@ def render_session_handoff(args: argparse.Namespace, context: dict[str, object])
     risk_or_blocker = "N/A"
 
     if args.adoption_mode == "existing":
-        stack_labels = context.get("stack_labels") or []
+        raw_labels = context.get("stack_labels")
+        stack_labels = [str(s) for s in raw_labels] if isinstance(raw_labels, list) else []
         if len(stack_labels) > 1:
             stack_summary = (
                 f"inferred primary stack: {context['primary_stack']}; "
@@ -236,7 +237,7 @@ def initial_task_id(args: argparse.Namespace) -> str:
     """
     explicit = getattr(args, "initial_task_id", None)
     if explicit and explicit != _LEGACY_INITIAL_TASK_ID:
-        return explicit
+        return str(explicit)
     slug = re.sub(r"[^A-Za-z0-9._-]+", "-", str(args.project_slug)).strip("-") or "main"
     return f"TASK-{args.today}-{slug}-001"
 
@@ -335,13 +336,18 @@ def render_project_status_assessment(args: argparse.Namespace) -> str:
 def render_assessment(args: argparse.Namespace, context: dict[str, object]) -> str:
     if args.adoption_mode != "existing":
         return ""
-    top_entries = ", ".join(context["top_level_entries"]) or "none"
-    docs_dirs = ", ".join(context["docs_dirs"]) or "none"
-    test_dirs = ", ".join(context["test_dirs"]) or "none"
-    source_dirs = ", ".join(context["source_dirs"]) or "none"
-    stack_labels = ", ".join(context["stack_labels"]) or "none"
-    scripts = ", ".join(sorted(context["package_scripts"])) or "none"
-    sample_paths = "\n".join(f"- `{item}`" for item in context.get("sample_paths", []))
+
+    def _slist(key: str) -> list[str]:
+        val = context.get(key)
+        return [str(x) for x in val] if isinstance(val, (list, dict, set, tuple)) else []
+
+    top_entries = ", ".join(_slist("top_level_entries")) or "none"
+    docs_dirs = ", ".join(_slist("docs_dirs")) or "none"
+    test_dirs = ", ".join(_slist("test_dirs")) or "none"
+    source_dirs = ", ".join(_slist("source_dirs")) or "none"
+    stack_labels = ", ".join(_slist("stack_labels")) or "none"
+    scripts = ", ".join(sorted(_slist("package_scripts"))) or "none"
+    sample_paths = "\n".join(f"- `{item}`" for item in _slist("sample_paths"))
     return f"""# Repository Assessment
 
 - Purpose: quickly diagnose the current codebase and document structure before adopting the standard AI workflow.

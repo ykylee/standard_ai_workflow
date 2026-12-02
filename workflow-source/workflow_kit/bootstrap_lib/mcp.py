@@ -25,15 +25,15 @@ import json
 import os
 import shutil
 import tempfile
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable
+from typing import Any
 
 from workflow_kit.bootstrap_lib.paths import Paths
 from workflow_kit.bootstrap_lib.writes import write_text
 from workflow_kit.common.paths import user_home
 from workflow_kit.common.python_launcher import python_launcher
-
 
 MCP_SERVER_ALIAS = "standardAiWorkflowReadOnly"
 #: v1.1.8+ bundle 분리 (TASK-2026-08-12-main-003): write 도구 2종은 별도 서버로.
@@ -368,7 +368,7 @@ def render_minimax_code_mcp_config(args: argparse.Namespace, paths: Paths) -> st
 DEFAULT_MAVIS_GLOBAL_MCP_PATH: Path = user_home() / ".minimax" / "mcp" / "mcp.json"
 
 
-def render_mavis_global_mcp_config(args: argparse.Namespace) -> dict:
+def render_mavis_global_mcp_config(args: argparse.Namespace) -> dict[str, Any]:
     """Return mavis 데스크탑 merge 의 **block** (dict).
 
     정본 §6.5.2 형식. `args.mcp_bridge` 에 따라 같은 bridge 표를 따른다.
@@ -398,10 +398,10 @@ def render_mavis_global_mcp_config(args: argparse.Namespace) -> dict:
 
 def atomic_merge_mavis_global(
     target_path: Path,
-    new_block: dict,
+    new_block: dict[str, Any],
     *,
     force: bool = False,
-) -> dict:
+) -> dict[str, Any]:
     """``~/.minimax/mcp/mcp.json`` 을 atomic merge 한다 (§6.5.2).
 
     동작:
@@ -427,7 +427,7 @@ def atomic_merge_mavis_global(
         except json.JSONDecodeError as e:
             raise SystemExit(
                 f"existing mavis mcp.json broken at {target_path}: {e}"
-            )
+            ) from e
         if not isinstance(data, dict):
             raise SystemExit(
                 f"existing mavis mcp.json top-level not dict: {target_path}"
@@ -477,7 +477,7 @@ def write_mavis_global_mcp_files(
     args: argparse.Namespace,
     *,
     target_path: Path | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """``--harness mavis`` + ``--enable-mcp`` 의 실제 emit 진입.
 
     ``write_mcp_config_files`` 와는 *별도* — project-local 산출물 0 이라

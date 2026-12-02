@@ -1,42 +1,52 @@
-from workflow_kit.common.schemas.base import BaseOutput, Status, ErrorOutput
-from workflow_kit.common.schemas.backlog import (
-    BacklogUpdateOutput,
-    BacklogUpdatePurposeContext,
-    BacklogUpdatePurposeCoTTrace,
-    GraphInsightsOutput as BacklogGraphInsightsOutput,
-    CreateBacklogEntryOutput,
-)
-from workflow_kit.common.schemas.session import (
-    SessionStartOutput,
-    SessionStartPurposeContext,
-    SessionStartPurposeCoTTrace,
-    GraphInsightsOutput as SessionGraphInsightsOutput,
-)
-from workflow_kit.common.schemas.doc_sync import DocSyncOutput, DocSyncPurposeContext
-from workflow_kit.common.schemas.reconcile import ReconcileOutput
-from workflow_kit.common.schemas.index import IndexUpdateOutput
-from workflow_kit.common.schemas.validation import ValidationPlanOutput
-from workflow_kit.common.schemas.git import GitConflictResolverOutput, ConflictPoint, ResolutionStrategy
-from workflow_kit.common.schemas.orchestration import OnboardingOutput, DemoWorkflowOutput
-from workflow_kit.common.schemas.worker import WorkerTask, WorkerResponse
-from workflow_kit.common.schemas.linter import WorkflowLinterOutput
+from workflow_kit.common.schemas.apply_robust_patch import ApplyRobustPatchOutput
 from workflow_kit.common.schemas.assessment import (
-    ProjectStatusAssessmentOutput,
     AssessmentData,
     AssessmentDirs,
-    RecommendedAction,
     OrchestrationPlan,
     OrchestratorAssignment,
+    ProjectStatusAssessmentOutput,
     ProjectStatusAssessmentSourceContext,
-)
-from workflow_kit.common.schemas.patcher import (
-    RobustPatcherOutput,
-    AppliedPatchBlock,
-    RobustPatcherSourceContext,
+    RecommendedAction,
 )
 from workflow_kit.common.schemas.automated_repro_scaffold import (
     AutomatedReproScaffoldOutput,
     AutomatedReproScaffoldSourceContext,
+)
+from workflow_kit.common.schemas.backlog import (
+    BacklogUpdateOutput,
+    BacklogUpdatePurposeContext,
+    BacklogUpdatePurposeCoTTrace,
+    CreateBacklogEntryOutput,
+)
+from workflow_kit.common.schemas.backlog import (
+    GraphInsightsOutput as BacklogGraphInsightsOutput,
+)
+from workflow_kit.common.schemas.base import BaseOutput, ErrorOutput, Status
+from workflow_kit.common.schemas.doc_sync import DocSyncOutput, DocSyncPurposeContext
+from workflow_kit.common.schemas.git import (
+    ConflictPoint,
+    GitConflictResolverOutput,
+    ResolutionStrategy,
+)
+from workflow_kit.common.schemas.index import IndexUpdateOutput
+from workflow_kit.common.schemas.linter import WorkflowLinterOutput
+from workflow_kit.common.schemas.memory_index import (
+    MemoryEntry,
+    MemoryIndexOutput,
+    MemoryIndexQuery,
+    MemoryIndexQueryOutput,
+    MemoryIndexQueryResult,
+    MemoryIndexValidationIssue,
+    MemoryIndexValidationOutput,
+    MemoryMergeRequest,
+    MemoryMergeResult,
+    MergeState,
+)
+from workflow_kit.common.schemas.orchestration import DemoWorkflowOutput, OnboardingOutput
+from workflow_kit.common.schemas.patcher import (
+    AppliedPatchBlock,
+    RobustPatcherOutput,
+    RobustPatcherSourceContext,
 )
 from workflow_kit.common.schemas.plan import (
     PlanClaimBundle,
@@ -52,31 +62,32 @@ from workflow_kit.common.schemas.plan import (
     PlanStatusSourceContext,
 )
 from workflow_kit.common.schemas.read_only import (
-    LatestBacklogOutput,
-    CheckDocMetadataOutput,
-    CheckDocLinksOutput,
-    SuggestImpactedDocsOutput,
-    CheckQuickstartStaleLinksOutput,
-    CreateSessionHandoffDraftOutput,
-    CreateEnvironmentRecordStubOutput,
-    SmartContextReaderOutput,
-    SummarizeGitHistoryOutput,
-    RotateWorkflowLogsOutput,
     AssessMilestoneProgressOutput,
+    CheckDocLinksOutput,
+    CheckDocMetadataOutput,
+    CheckQuickstartStaleLinksOutput,
+    CodeMapOutput,
+    CreateEnvironmentRecordStubOutput,
+    CreateSessionHandoffDraftOutput,
+    GlossaryLookupOutput,
+    LatestBacklogOutput,
+    RotateWorkflowLogsOutput,
+    SmartContextReaderOutput,
+    SuggestImpactedDocsOutput,
+    SummarizeGitHistoryOutput,
+    TestsForOutput,
 )
-from workflow_kit.common.schemas.apply_robust_patch import ApplyRobustPatchOutput
-from workflow_kit.common.schemas.memory_index import (
-    MemoryEntry,
-    MemoryIndexOutput,
-    MemoryIndexQuery,
-    MemoryIndexQueryOutput,
-    MemoryIndexQueryResult,
-    MemoryIndexValidationIssue,
-    MemoryIndexValidationOutput,
-    MemoryMergeRequest,
-    MemoryMergeResult,
-    MergeState,
+from workflow_kit.common.schemas.reconcile import ReconcileOutput
+from workflow_kit.common.schemas.session import (
+    GraphInsightsOutput as SessionGraphInsightsOutput,
 )
+from workflow_kit.common.schemas.session import (
+    SessionStartOutput,
+    SessionStartPurposeContext,
+    SessionStartPurposeCoTTrace,
+)
+from workflow_kit.common.schemas.validation import ValidationPlanOutput
+from workflow_kit.common.schemas.worker import WorkerResponse, WorkerTask
 
 __all__ = [
     "BaseOutput",
@@ -136,6 +147,9 @@ __all__ = [
     "SummarizeGitHistoryOutput",
     "RotateWorkflowLogsOutput",
     "AssessMilestoneProgressOutput",
+    "CodeMapOutput",
+    "TestsForOutput",
+    "GlossaryLookupOutput",
     "ApplyRobustPatchOutput",
     "PlanClaimBundle",
     "PlanDecisionStatus",

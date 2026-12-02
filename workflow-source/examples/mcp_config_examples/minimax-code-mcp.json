@@ -29,6 +29,9 @@
         "summarize_git_history",
         "assess_milestone_progress",
         "smart_context_reader",
+        "code_map",
+        "tests_for",
+        "glossary_lookup",
         "plan_inbox"
       ]
     },

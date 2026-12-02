@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from typing import Any
+
 from pydantic import BaseModel, Field
+
 from workflow_kit.common.schemas.base import BaseOutput, Status
 
 
@@ -132,3 +134,34 @@ class AssessMilestoneProgressOutput(BaseOutput):
     milestones: list[MilestoneBrief] = Field(default_factory=list)
     issues_count: int | None = None
     suggestion: str
+
+
+class CodeMapOutput(BaseOutput):
+    """MCP `code_map` — repository symbol/line index."""
+
+    status: Status = Status.OK
+    repo_root: str
+    query: str = ""
+    file_count: int = Field(..., ge=0)
+    files: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class TestsForOutput(BaseOutput):
+    """MCP `tests_for` — WATCHES reverse-index for target files."""
+
+    status: Status = Status.OK
+    files: list[str] = Field(default_factory=list)
+    checks: list[dict[str, Any]] = Field(default_factory=list)
+    watches_all_checks: list[str] = Field(default_factory=list)
+
+
+class GlossaryLookupOutput(BaseOutput):
+    """MCP `glossary_lookup` — query or verify docs/GLOSSARY.md."""
+
+    status: Status = Status.OK
+    query: str = ""
+    count: int = Field(0, ge=0)
+    entries: list[dict[str, Any]] = Field(default_factory=list)
+    ok: bool = True
+    checked_paths: int = Field(0, ge=0)
+    missing: list[dict[str, str]] = Field(default_factory=list)

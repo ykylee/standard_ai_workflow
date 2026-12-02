@@ -201,6 +201,34 @@
         "kind": "list"
       }
     },
+    "code_map": {
+      "error": {
+        "allow_null": false,
+        "kind": "string"
+      },
+      "error_code": {
+        "allow_null": false,
+        "kind": "string"
+      },
+      "source_context": {
+        "allow_null": false,
+        "item_kind": "string",
+        "kind": "object"
+      },
+      "status": {
+        "allow_null": false,
+        "kind": "string"
+      },
+      "tool_version": {
+        "allow_null": false,
+        "kind": "string"
+      },
+      "warnings": {
+        "allow_null": false,
+        "item_kind": "string",
+        "kind": "list"
+      }
+    },
     "create_backlog_entry": {
       "error": {
         "allow_null": false,
@@ -370,6 +398,34 @@
       }
     },
     "git_conflict_resolver": {
+      "error": {
+        "allow_null": false,
+        "kind": "string"
+      },
+      "error_code": {
+        "allow_null": false,
+        "kind": "string"
+      },
+      "source_context": {
+        "allow_null": false,
+        "item_kind": "string",
+        "kind": "object"
+      },
+      "status": {
+        "allow_null": false,
+        "kind": "string"
+      },
+      "tool_version": {
+        "allow_null": false,
+        "kind": "string"
+      },
+      "warnings": {
+        "allow_null": false,
+        "item_kind": "string",
+        "kind": "list"
+      }
+    },
+    "glossary_lookup": {
       "error": {
         "allow_null": false,
         "kind": "string"
@@ -761,6 +817,34 @@
         "kind": "list"
       }
     },
+    "tests_for": {
+      "error": {
+        "allow_null": false,
+        "kind": "string"
+      },
+      "error_code": {
+        "allow_null": false,
+        "kind": "string"
+      },
+      "source_context": {
+        "allow_null": false,
+        "item_kind": "string",
+        "kind": "object"
+      },
+      "status": {
+        "allow_null": false,
+        "kind": "string"
+      },
+      "tool_version": {
+        "allow_null": false,
+        "kind": "string"
+      },
+      "warnings": {
+        "allow_null": false,
+        "item_kind": "string",
+        "kind": "list"
+      }
+    },
     "validation_plan": {
       "error": {
         "allow_null": false,
@@ -910,6 +994,11 @@
       "error_code",
       "source_context"
     ],
+    "code_map": [
+      "error",
+      "error_code",
+      "source_context"
+    ],
     "create_backlog_entry": [
       "error",
       "error_code",
@@ -941,6 +1030,11 @@
       "source_context"
     ],
     "git_conflict_resolver": [
+      "error",
+      "error_code",
+      "source_context"
+    ],
+    "glossary_lookup": [
       "error",
       "error_code",
       "source_context"
@@ -1006,6 +1100,11 @@
       "source_context"
     ],
     "summarize_git_history": [
+      "error",
+      "error_code",
+      "source_context"
+    ],
+    "tests_for": [
       "error",
       "error_code",
       "source_context"
@@ -1418,6 +1517,38 @@
         "kind": "list"
       }
     },
+    "code_map": {
+      "file_count": {
+        "allow_null": false,
+        "kind": "integer"
+      },
+      "files": {
+        "allow_null": false,
+        "item_kind": "dict",
+        "kind": "list"
+      },
+      "query": {
+        "allow_null": false,
+        "kind": "string"
+      },
+      "repo_root": {
+        "allow_null": false,
+        "kind": "string"
+      },
+      "status": {
+        "allow_null": false,
+        "kind": "string"
+      },
+      "tool_version": {
+        "allow_null": false,
+        "kind": "string"
+      },
+      "warnings": {
+        "allow_null": false,
+        "item_kind": "string",
+        "kind": "list"
+      }
+    },
     "create_backlog_entry": {
       "draft_entry": {
         "allow_null": false,
@@ -1662,6 +1793,47 @@
         "allow_null": false,
         "item_kind": "dict",
         "kind": "list"
+      },
+      "warnings": {
+        "allow_null": false,
+        "item_kind": "string",
+        "kind": "list"
+      }
+    },
+    "glossary_lookup": {
+      "checked_paths": {
+        "allow_null": false,
+        "kind": "integer"
+      },
+      "count": {
+        "allow_null": false,
+        "kind": "integer"
+      },
+      "entries": {
+        "allow_null": false,
+        "item_kind": "dict",
+        "kind": "list"
+      },
+      "missing": {
+        "allow_null": false,
+        "item_kind": "dict",
+        "kind": "list"
+      },
+      "ok": {
+        "allow_null": false,
+        "kind": "boolean"
+      },
+      "query": {
+        "allow_null": false,
+        "kind": "string"
+      },
+      "status": {
+        "allow_null": false,
+        "kind": "string"
+      },
+      "tool_version": {
+        "allow_null": false,
+        "kind": "string"
       },
       "warnings": {
         "allow_null": false,
@@ -2285,6 +2457,36 @@
         "kind": "list"
       }
     },
+    "tests_for": {
+      "checks": {
+        "allow_null": false,
+        "item_kind": "dict",
+        "kind": "list"
+      },
+      "files": {
+        "allow_null": false,
+        "item_kind": "string",
+        "kind": "list"
+      },
+      "status": {
+        "allow_null": false,
+        "kind": "string"
+      },
+      "tool_version": {
+        "allow_null": false,
+        "kind": "string"
+      },
+      "warnings": {
+        "allow_null": false,
+        "item_kind": "string",
+        "kind": "list"
+      },
+      "watches_all_checks": {
+        "allow_null": false,
+        "item_kind": "string",
+        "kind": "list"
+      }
+    },
     "validation_plan": {
       "commands_requiring_confirmation": {
         "allow_null": false,
@@ -2505,6 +2707,7 @@
       "index_update_candidates",
       "source_context"
     ],
+    "code_map": [],
     "create_backlog_entry": [
       "draft_entry"
     ],
@@ -2536,6 +2739,7 @@
       "resolution_summary",
       "resolved_count"
     ],
+    "glossary_lookup": [],
     "latest_backlog": [
       "candidates",
       "latest_backlog_path"
@@ -2597,6 +2801,7 @@
       "markdown",
       "range"
     ],
+    "tests_for": [],
     "validation_plan": [
       "documentation_checks",
       "recommended_validation_levels",

@@ -646,3 +646,77 @@ def smart_context_reader_payload(
         "not_found_symbols": not_found_symbols,
         "warnings": warnings,
     }
+
+
+def code_map_payload(
+    *,
+    repo_root: str | None = None,
+    query: str | None = None,
+    include_docs: bool = False,
+    tool_version: str,
+) -> dict[str, Any]:
+    from workflow_kit.common.code_map import build_code_map
+
+    root = resolve_existing_path(repo_root) if repo_root else Path.cwd()
+    data = build_code_map(root, query=query, include_docs=include_docs)
+    return {
+        "status": "ok",
+        "tool_version": tool_version,
+        "warnings": [],
+        **data,
+    }
+
+
+def tests_for_payload(
+    *,
+    files: list[str],
+    repo_root: str | None = None,
+    tool_version: str,
+) -> dict[str, Any]:
+    from workflow_kit.common.code_map import tests_for_files
+
+    root = resolve_existing_path(repo_root) if repo_root else Path.cwd()
+    data = tests_for_files(root, files)
+    return {
+        "status": "ok",
+        "tool_version": tool_version,
+        "warnings": [],
+        **data,
+    }
+
+
+def glossary_lookup_payload(
+    *,
+    repo_root: str | None = None,
+    query: str | None = None,
+    verify: bool = False,
+    tool_version: str,
+) -> dict[str, Any]:
+    from workflow_kit.common.glossary import query_glossary, verify_glossary
+
+    root = resolve_existing_path(repo_root) if repo_root else Path.cwd()
+    if verify:
+        vres = verify_glossary(root)
+        return {
+            "status": "ok" if vres["ok"] else "error",
+            "tool_version": tool_version,
+            "query": query or "",
+            "count": vres["entry_count"],
+            "entries": [],
+            "ok": vres["ok"],
+            "checked_paths": vres["checked_paths"],
+            "missing": vres["missing"],
+            "warnings": [] if vres["ok"] else [f"누락된 용어집 경로 {len(vres['missing'])}건"],
+        }
+    qres = query_glossary(root, query=query)
+    return {
+        "status": "ok",
+        "tool_version": tool_version,
+        "query": qres["query"],
+        "count": qres["count"],
+        "entries": qres["entries"],
+        "ok": True,
+        "checked_paths": 0,
+        "missing": [],
+        "warnings": [],
+    }

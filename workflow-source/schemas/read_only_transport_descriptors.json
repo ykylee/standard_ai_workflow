@@ -3,7 +3,7 @@
   "descriptor_target": "mcp_tools_list_draft",
   "server_name": "workflow_read_only_bundle",
   "status": "ok",
-  "tool_count": 15,
+  "tool_count": 18,
   "tool_version": "3.12.2",
   "tools": [
     {
@@ -1195,6 +1195,282 @@
           "tool_version"
         ],
         "title": "SmartContextReaderOutput",
+        "type": "object"
+      }
+    },
+    {
+      "_meta": {
+        "adapter": "workflow_kit.server.read_only_tools.invoke_read_only_tool",
+        "bundle_phase": "direct_call_adapter",
+        "descriptor_target": "mcp_tools_list_draft"
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "description": "Build or query the repository symbol and line-span index without broad greps.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "include_docs": {
+            "description": "Include Markdown heading outlines.",
+            "type": "boolean"
+          },
+          "query": {
+            "description": "Case-insensitive substring filter for file paths or symbols.",
+            "type": "string"
+          },
+          "repo_root": {
+            "description": "Repository root path. Defaults to cwd.",
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "code_map",
+      "outputSchema": {
+        "description": "MCP `code_map` — repository symbol/line index.",
+        "properties": {
+          "file_count": {
+            "minimum": 0,
+            "title": "File Count",
+            "type": "integer"
+          },
+          "files": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "query": {
+            "default": "",
+            "title": "Query",
+            "type": "string"
+          },
+          "repo_root": {
+            "title": "Repo Root",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "warning",
+              "error"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "tool_version": {
+            "description": "Version of the tool that generated this output",
+            "title": "Tool Version",
+            "type": "string"
+          },
+          "warnings": {
+            "description": "List of non-fatal warnings encountered",
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tool_version",
+          "repo_root",
+          "file_count"
+        ],
+        "title": "CodeMapOutput",
+        "type": "object"
+      }
+    },
+    {
+      "_meta": {
+        "adapter": "workflow_kit.server.read_only_tools.invoke_read_only_tool",
+        "bundle_phase": "direct_call_adapter",
+        "descriptor_target": "mcp_tools_list_draft"
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "description": "Find check_*.py tests whose WATCHES match the given file paths.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "files": {
+            "description": "Target or changed file paths.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "repo_root": {
+            "description": "Repository root path. Defaults to cwd.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "files"
+        ],
+        "type": "object"
+      },
+      "name": "tests_for",
+      "outputSchema": {
+        "description": "MCP `tests_for` — WATCHES reverse-index for target files.",
+        "properties": {
+          "checks": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "warning",
+              "error"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "tool_version": {
+            "description": "Version of the tool that generated this output",
+            "title": "Tool Version",
+            "type": "string"
+          },
+          "warnings": {
+            "description": "List of non-fatal warnings encountered",
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          },
+          "watches_all_checks": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Watches All Checks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tool_version"
+        ],
+        "title": "TestsForOutput",
+        "type": "object"
+      }
+    },
+    {
+      "_meta": {
+        "adapter": "workflow_kit.server.read_only_tools.invoke_read_only_tool",
+        "bundle_phase": "direct_call_adapter",
+        "descriptor_target": "mcp_tools_list_draft"
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "description": "Query docs/GLOSSARY.md for domain terms and linked doc/source/test paths, or verify path integrity.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "query": {
+            "description": "Filter entries by term, alias, or definition.",
+            "type": "string"
+          },
+          "repo_root": {
+            "description": "Repository root path. Defaults to cwd.",
+            "type": "string"
+          },
+          "verify": {
+            "description": "Verify all referenced doc/source/test paths exist.",
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "glossary_lookup",
+      "outputSchema": {
+        "description": "MCP `glossary_lookup` — query or verify docs/GLOSSARY.md.",
+        "properties": {
+          "checked_paths": {
+            "default": 0,
+            "minimum": 0,
+            "title": "Checked Paths",
+            "type": "integer"
+          },
+          "count": {
+            "default": 0,
+            "minimum": 0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "entries": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "missing": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "ok": {
+            "default": true,
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "query": {
+            "default": "",
+            "title": "Query",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "warning",
+              "error"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "tool_version": {
+            "description": "Version of the tool that generated this output",
+            "title": "Tool Version",
+            "type": "string"
+          },
+          "warnings": {
+            "description": "List of non-fatal warnings encountered",
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tool_version"
+        ],
+        "title": "GlossaryLookupOutput",
         "type": "object"
       }
     },

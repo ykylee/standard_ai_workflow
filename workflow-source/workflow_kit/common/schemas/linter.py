@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pydantic import BaseModel, Field
+
 from workflow_kit.common.schemas.base import BaseOutput, Status
 
 

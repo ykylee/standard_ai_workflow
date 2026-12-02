@@ -40,10 +40,10 @@
 - orchestrator 와 worker 를 나눠 운영할 수 있는 하네스에서는 메인 orchestrator 가 직접 도구 호출을 떠안기보다 task delegation 과 결과 통합에 집중하는 구성을 기본값으로 둔다.
 - 실제 탐색, 수정, 검증은 bounded scope worker 에 맡기고, ask 는 genuinely blocking decision 이나 위험한 외부 작업으로만 좁히는 편을 기본 원칙으로 둔다.
 - `ai-workflow/` 는 세션 복원과 workflow 상태 관리용 메타 레이어로 보고, 프로젝트 코드/문서 탐색 범위에는 기본적으로 포함하지 않는다.
-- 광역 `grep`/`find` 전에는 `wk code-map` · 허브 위키 · task `fields.entry_paths` 를 먼저 확인하고, 검색 시에는 `git grep` 또는 `dist/` · `.venv*` · `site/` · `ai-workflow/` 를 제외한다.
-- 도메인 용어·기능의 문서·소스·테스트 위치는 `docs/GLOSSARY.md`(`wk glossary --query`)에서 먼저 찾고, 새 용어·모듈을 도입하면 용어집 연결 경로를 함께 갱신한다.
+- 광역 `grep`/`find` 전에는 MCP(`code_map` · `hub_wiki_*`) 또는 task `fields.entry_paths` 를 먼저 확인하고(MCP 미연결 시 `wk code-map`), 검색 시에는 `git grep` 또는 `dist/` · `.venv*` · `site/` · `ai-workflow/` 를 제외한다.
+- 도메인 용어·기능의 문서·소스·테스트 위치는 MCP(`glossary_lookup` · `hub_wiki_get(path="topics/glossary.md")`) 또는 `docs/GLOSSARY.md`(폴백 `wk glossary --query`)에서 먼저 찾고, 새 용어·모듈을 도입하면 용어집과 연결 경로를 함께 갱신한다.
 - 긴 파일은 전체를 읽지 말고 `smart_context_reader(mode="outline")` 으로 심볼/목차와 줄 범위를 확인한 뒤 필요한 구간만 읽는다.
-- 수정한 파일의 검증 범위는 `wk tests-for <파일>`(`WATCHES` 역인덱스)로 좁히고, 작업 종료 시 핵심 파일 · 심볼을 `entry_paths` 로 남긴다.
+- 수정한 파일의 검증 범위는 MCP `tests_for`(폴백 `wk tests-for <파일>`)로 좁히고, 작업 종료 시 핵심 파일 · 심볼을 `entry_paths` 로 남긴다.
 - 메인 orchestrator 와 sub-agent 간 위임은 [`./orchestrator_subagent_contract_v1.md`](./orchestrator_subagent_contract_v1.md) 의 외부 contract v1 을 따른다 (v0.5.4 부터 적용, v0.5.3 이하 시스템은 점진 적용 권장).
 ## 1.3 작업 모드 (Task Modes)
 
@@ -129,7 +129,7 @@
 ### 7.2 동기화 루틴
 - **스킬 승급 시**: 코드 구현 완료 후 `maturity_matrix.json`의 `stage`를 변경하고, 즉시 관련 카탈로그 문서를 갱신한다.
 - **TASK 완료 시**: 세션 종료 전, 완료된 TASK가 로드맵의 마일스톤이나 스킬 상태에 영향을 주는지 확인하고 일괄 반영한다.
-- **세션 종료 · 메모리 정리 시**: `session_handoff.md`/허브 handoff 갱신과 함께 새 도메인 용어나 모듈 경계가 생겼으면 `docs/GLOSSARY.md` 를 정리하고 `wk glossary --verify` 로 연결 경로를 확인한다.
+- **세션 종료 · 메모리 정리 시**: `session_handoff.md`/허브 handoff 갱신과 함께 새 도메인 용어나 모듈 경계가 생겼으면 허브 위키(`hub_wiki_ingest`, `topics/glossary.md`) 및 `docs/GLOSSARY.md` 를 정리하고 MCP `glossary_lookup(verify=true)`(폴백 `wk glossary --verify`)로 연결 경로를 확인한다.
 
 ### 7.3 자동 검증 (Workflow Linter)
 - `workflow-linter`는 `maturity_matrix.json`을 참조하여 아래 사항을 검사한다.

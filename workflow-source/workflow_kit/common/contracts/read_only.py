@@ -1,6 +1,7 @@
 """Output contracts for read-only exploration and check tools."""
 
 from __future__ import annotations
+
 from workflow_kit.common.contracts.base import OutputFieldShape
 
 READ_ONLY_SUCCESS_CONTRACTS: dict[str, frozenset[str]] = {
@@ -14,6 +15,9 @@ READ_ONLY_SUCCESS_CONTRACTS: dict[str, frozenset[str]] = {
     "create_environment_record_stub": frozenset({"draft_record", "source_context"}),
     "suggest_impacted_docs": frozenset({"impacted_documents", "reasoning_notes"}),
     "smart_context_reader": frozenset({"extracted_content", "not_found_symbols"}),
+    "code_map": frozenset({"repo_root", "file_count", "files"}),
+    "tests_for": frozenset({"files", "checks", "watches_all_checks"}),
+    "glossary_lookup": frozenset({"entries", "ok"}),
 }
 
 READ_ONLY_FIELD_SHAPES: dict[str, dict[str, OutputFieldShape]] = {
@@ -87,6 +91,24 @@ READ_ONLY_FIELD_SHAPES: dict[str, dict[str, OutputFieldShape]] = {
     "smart_context_reader": {
         "extracted_content": OutputFieldShape(kind="list", item_kind="string"),
         "not_found_symbols": OutputFieldShape(kind="list", item_kind="string"),
+        "warnings": OutputFieldShape(kind="list", item_kind="string"),
+    },
+    "code_map": {
+        "repo_root": OutputFieldShape(kind="string"),
+        "query": OutputFieldShape(kind="string"),
+        "files": OutputFieldShape(kind="list"),
+        "warnings": OutputFieldShape(kind="list", item_kind="string"),
+    },
+    "tests_for": {
+        "files": OutputFieldShape(kind="list", item_kind="string"),
+        "checks": OutputFieldShape(kind="list"),
+        "watches_all_checks": OutputFieldShape(kind="list", item_kind="string"),
+        "warnings": OutputFieldShape(kind="list", item_kind="string"),
+    },
+    "glossary_lookup": {
+        "query": OutputFieldShape(kind="string"),
+        "entries": OutputFieldShape(kind="list"),
+        "missing": OutputFieldShape(kind="list"),
         "warnings": OutputFieldShape(kind="list", item_kind="string"),
     },
 }

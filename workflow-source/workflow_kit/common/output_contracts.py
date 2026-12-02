@@ -14,44 +14,46 @@ from __future__ import annotations
 
 import copy
 from pathlib import Path
-from typing import Any, cast, Type
+from typing import Any, cast
 
 from pydantic import BaseModel, ValidationError
 
 from workflow_kit.common.schemas import (
+    ApplyRobustPatchOutput,
+    AssessMilestoneProgressOutput,
     BacklogUpdateOutput,
-    CreateBacklogEntryOutput,
-    SessionStartOutput,
-    DocSyncOutput,
-    ReconcileOutput,
-    IndexUpdateOutput,
-    ValidationPlanOutput,
-    GitConflictResolverOutput,
-    OnboardingOutput,
-    DemoWorkflowOutput,
-    WorkerTask,
-    WorkerResponse,
-    WorkflowLinterOutput,
-    ProjectStatusAssessmentOutput,
-    RobustPatcherOutput,
-    LatestBacklogOutput,
-    CheckDocMetadataOutput,
     CheckDocLinksOutput,
-    SuggestImpactedDocsOutput,
+    CheckDocMetadataOutput,
     CheckQuickstartStaleLinksOutput,
-    CreateSessionHandoffDraftOutput,
+    CodeMapOutput,
+    CreateBacklogEntryOutput,
     CreateEnvironmentRecordStubOutput,
-    SmartContextReaderOutput,
+    CreateSessionHandoffDraftOutput,
+    DemoWorkflowOutput,
+    DocSyncOutput,
+    ErrorOutput,
+    GitConflictResolverOutput,
+    GlossaryLookupOutput,
+    IndexUpdateOutput,
+    LatestBacklogOutput,
+    OnboardingOutput,
     PlanImportOutput,
     PlanInboxOutput,
     PlanStatusOutput,
-    SummarizeGitHistoryOutput,
+    ProjectStatusAssessmentOutput,
+    ReconcileOutput,
+    RobustPatcherOutput,
     RotateWorkflowLogsOutput,
-    AssessMilestoneProgressOutput,
-    ApplyRobustPatchOutput,
-    ErrorOutput,
+    SessionStartOutput,
+    SmartContextReaderOutput,
+    SuggestImpactedDocsOutput,
+    SummarizeGitHistoryOutput,
+    TestsForOutput,
+    ValidationPlanOutput,
+    WorkerResponse,
+    WorkerTask,
+    WorkflowLinterOutput,
 )
-
 
 # ---------------------------------------------------------------------------
 # Legacy compatibility surface (Phase 8 and earlier)
@@ -62,7 +64,7 @@ COMMON_REQUIRED_KEYS: frozenset[str] = frozenset({"status", "tool_version", "war
 
 #: Mapping from a Pydantic model class to the set of success-path required keys
 #: that are NOT part of ``COMMON_REQUIRED_KEYS``.
-_SUCCESS_REQUIRED_FIELDS_BY_MODEL: dict[Type[BaseModel], frozenset[str]] = {
+_SUCCESS_REQUIRED_FIELDS_BY_MODEL: dict[type[BaseModel], frozenset[str]] = {
     LatestBacklogOutput: frozenset({"latest_backlog_path", "candidates"}),
     CheckDocMetadataOutput: frozenset({"checked_files", "missing_metadata"}),
     CheckDocLinksOutput: frozenset({"checked_files", "broken_links"}),
@@ -170,7 +172,7 @@ def _build_contract_dicts() -> tuple[
     return success, error_paths, field_shapes, error_field_shapes
 
 
-def _build_flat_field_shapes(model_cls: Type[BaseModel]) -> dict[str, Any]:
+def _build_flat_field_shapes(model_cls: type[BaseModel]) -> dict[str, Any]:
     """Build a flat ``{field_name: shape}`` descriptor for a Pydantic model.
 
     The legacy v0.5.0-beta ``field_shapes`` contract stored per-field
@@ -232,7 +234,7 @@ def _scalar_kind(annotation: Any) -> str:
 
 
 # Registry mapping family names to Pydantic models
-PYDANTIC_MODEL_REGISTRY: dict[str, Type[BaseModel]] = {
+PYDANTIC_MODEL_REGISTRY: dict[str, type[BaseModel]] = {
     "backlog_update": BacklogUpdateOutput,
     "create_backlog_entry": CreateBacklogEntryOutput,
     "session_start": SessionStartOutput,
@@ -264,6 +266,9 @@ PYDANTIC_MODEL_REGISTRY: dict[str, Type[BaseModel]] = {
     "summarize_git_history": SummarizeGitHistoryOutput,
     "rotate_workflow_logs": RotateWorkflowLogsOutput,
     "assess_milestone_progress": AssessMilestoneProgressOutput,
+    "code_map": CodeMapOutput,
+    "tests_for": TestsForOutput,
+    "glossary_lookup": GlossaryLookupOutput,
     "apply_robust_patch": ApplyRobustPatchOutput,
 }
 

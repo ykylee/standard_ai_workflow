@@ -66,7 +66,7 @@ class WbsNode(BaseModel):
     id: str = Field(..., description="WBS-<마일스톤번호>.<n>(.<n>)*")
     title: str = Field(..., min_length=1, max_length=200)
     deliverable_note: str = Field(default="", description="'산출물: …' 꼬리 산문 (있으면)")
-    children: list["WbsNode"] = Field(default_factory=list)
+    children: list[WbsNode] = Field(default_factory=list)
 
     @field_validator("id")
     @classmethod
@@ -228,7 +228,7 @@ class WbsNodeState(BaseModel):
     linked_task_ids: list[str] = Field(default_factory=list, description="이 leaf 를 가리키는 task (역방향은 생성물이 계산한다)")
     total_leaves: int = Field(default=0, ge=0, description="분모 — 선언한 leaf 수 (연결 task 수가 아니다)")
     done_leaves: int = Field(default=0, ge=0)
-    children: list["WbsNodeState"] = Field(default_factory=list)
+    children: list[WbsNodeState] = Field(default_factory=list)
 
 
 class MilestoneState(BaseModel):

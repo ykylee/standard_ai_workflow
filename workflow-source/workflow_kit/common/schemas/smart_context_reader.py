@@ -12,7 +12,7 @@ MCP `smart-context-reader` 의 stable output contract. skill_beta_criteria §3.1
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from workflow_kit.common.schemas.base import BaseOutput
 

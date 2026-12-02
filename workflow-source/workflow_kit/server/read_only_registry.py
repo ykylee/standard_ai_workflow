@@ -427,6 +427,80 @@ READ_ONLY_TOOL_SPECS: tuple[ReadOnlyToolSpec, ...] = (
         },
     ),
     ReadOnlyToolSpec(
+        name="code_map",
+        description="Build or query the repository symbol and line-span index without broad greps.",
+        script_path=SOURCE_ROOT / "workflow_kit" / "workflow_kit_cli.py",
+        input_fields=(
+            ReadOnlyToolFieldSpec(
+                name="repo_root",
+                cli_flag="--repo-root",
+                value_type="path",
+                description="Repository root path. Defaults to cwd.",
+            ),
+            ReadOnlyToolFieldSpec(
+                name="query",
+                cli_flag="--query",
+                value_type="string",
+                description="Case-insensitive substring filter for file paths or symbols.",
+            ),
+            ReadOnlyToolFieldSpec(
+                name="include_docs",
+                cli_flag="--include-docs",
+                value_type="boolean",
+                description="Include Markdown heading outlines.",
+            ),
+        ),
+        payload_example={"repo_root": ".", "query": "hub_task"},
+    ),
+    ReadOnlyToolSpec(
+        name="tests_for",
+        description="Find check_*.py tests whose WATCHES match the given file paths.",
+        script_path=SOURCE_ROOT / "workflow_kit" / "workflow_kit_cli.py",
+        input_fields=(
+            ReadOnlyToolFieldSpec(
+                name="files",
+                cli_flag="--files",
+                value_type="string",
+                description="Target or changed file paths.",
+                required=True,
+                repeated=True,
+            ),
+            ReadOnlyToolFieldSpec(
+                name="repo_root",
+                cli_flag="--repo-root",
+                value_type="path",
+                description="Repository root path. Defaults to cwd.",
+            ),
+        ),
+        payload_example={"repo_root": ".", "files": ["workflow-source/workflow_kit/common/glossary.py"]},
+    ),
+    ReadOnlyToolSpec(
+        name="glossary_lookup",
+        description="Query docs/GLOSSARY.md for domain terms and linked doc/source/test paths, or verify path integrity.",
+        script_path=SOURCE_ROOT / "workflow_kit" / "workflow_kit_cli.py",
+        input_fields=(
+            ReadOnlyToolFieldSpec(
+                name="repo_root",
+                cli_flag="--repo-root",
+                value_type="path",
+                description="Repository root path. Defaults to cwd.",
+            ),
+            ReadOnlyToolFieldSpec(
+                name="query",
+                cli_flag="--query",
+                value_type="string",
+                description="Filter entries by term, alias, or definition.",
+            ),
+            ReadOnlyToolFieldSpec(
+                name="verify",
+                cli_flag="--verify",
+                value_type="boolean",
+                description="Verify all referenced doc/source/test paths exist.",
+            ),
+        ),
+        payload_example={"repo_root": ".", "query": "DCR"},
+    ),
+    ReadOnlyToolSpec(
         name="apply_robust_patch",
         description="Apply a robust Search-Replace block patch to a file with fuzzy matching and syntax validation.",
         script_path=SOURCE_ROOT / "mcp_servers" / "apply_robust_patch" / "scripts" / "run_apply_robust_patch.py",

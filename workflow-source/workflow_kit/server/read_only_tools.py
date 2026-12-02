@@ -10,14 +10,17 @@ from workflow_kit.common.read_only_bundle import (
     check_doc_links_payload,
     check_doc_metadata_payload,
     check_quickstart_stale_links_payload,
+    code_map_payload,
     create_backlog_entry_payload,
     create_environment_record_stub_payload,
     create_session_handoff_draft_payload,
+    glossary_lookup_payload,
     latest_backlog_payload,
     rotate_workflow_logs_payload,
     smart_context_reader_payload,
     suggest_impacted_docs_payload,
     summarize_git_history_payload,
+    tests_for_payload,
 )
 from workflow_kit.common.writing_bundle import (
     apply_robust_patch_payload,
@@ -101,6 +104,26 @@ def invoke_read_only_tool(*, tool_name: str, payload: dict[str, Any], tool_versi
             file_path=str(payload["file_path"]),
             symbols=payload.get("symbols"),
             mode=str(payload.get("mode") or "extract"),
+            tool_version=tool_version,
+        )
+    if tool_name == "code_map":
+        return code_map_payload(
+            repo_root=payload.get("repo_root"),
+            query=payload.get("query"),
+            include_docs=bool(payload.get("include_docs", False)),
+            tool_version=tool_version,
+        )
+    if tool_name == "tests_for":
+        return tests_for_payload(
+            files=list(payload.get("files") or []),
+            repo_root=payload.get("repo_root"),
+            tool_version=tool_version,
+        )
+    if tool_name == "glossary_lookup":
+        return glossary_lookup_payload(
+            repo_root=payload.get("repo_root"),
+            query=payload.get("query"),
+            verify=bool(payload.get("verify", False)),
             tool_version=tool_version,
         )
     if tool_name == "apply_robust_patch":

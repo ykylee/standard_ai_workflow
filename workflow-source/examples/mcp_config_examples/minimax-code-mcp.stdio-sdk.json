@@ -27,6 +27,9 @@
         "rotate_workflow_logs",
         "assess_milestone_progress",
         "smart_context_reader",
+        "code_map",
+        "tests_for",
+        "glossary_lookup",
         "apply_robust_patch",
         "plan_inbox",
         "plan_import"

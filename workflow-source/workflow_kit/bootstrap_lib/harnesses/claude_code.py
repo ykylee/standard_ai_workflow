@@ -271,7 +271,7 @@ Close the session, leaving the state so the next session can pick it up directly
    (`planned` / `in_progress` / `blocked` / `done`).
 3. **Regenerate** `state.json` — never hand-edit it (see the parsing contract below).
 4. Judge memory_index promotion candidates once (advisory, writes nothing).
-5. If new domain terms or module boundaries were introduced, update `docs/GLOSSARY.md` and verify links with `wk glossary --verify`.
+5. If new domain terms or module boundaries were introduced, update the glossary (Hub Wiki `topics/glossary.md` via `hub_wiki_ingest` and/or `docs/GLOSSARY.md`) and verify links via MCP `glossary_lookup(verify=true)` (fallback: `wk glossary --verify`).
 6. Make sure the updates from 1–5 land in the **same commit**, then push.
 
 ## Usage

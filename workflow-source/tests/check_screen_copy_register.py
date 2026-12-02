@@ -31,12 +31,20 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCREEN_FILES = (
     "workflow-source/workflow_kit/hub/static/hub.js",
+    "workflow-source/workflow_kit/hub/static/hub_core.js",
+    "workflow-source/workflow_kit/hub/static/hub_decide.js",
+    "workflow-source/workflow_kit/hub/static/hub_orch.js",
+    "workflow-source/workflow_kit/hub/static/hub_project.js",
     "workflow-source/workflow_kit/hub/static/index.html",
     "workflow-source/workflow_kit/relay/static/relay.js",
     "workflow-source/workflow_kit/relay/static/relay.html",
 )
 GO_COPIES = (
     "hub-go/internal/assets/static/hub.js",
+    "hub-go/internal/assets/static/hub_core.js",
+    "hub-go/internal/assets/static/hub_decide.js",
+    "hub-go/internal/assets/static/hub_orch.js",
+    "hub-go/internal/assets/static/hub_project.js",
     "hub-go/internal/assets/static/index.html",
     "hub-go/internal/relay/static/relay.js",
     "hub-go/internal/relay/static/relay.html",

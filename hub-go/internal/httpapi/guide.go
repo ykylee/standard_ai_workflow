@@ -82,10 +82,14 @@ func (s *Server) handleUIRedirect(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) handleUIStatic(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	files := map[string]string{
-		"":            "text/html; charset=utf-8",
-		"hub.js":      "text/javascript; charset=utf-8",
-		"hub.css":     "text/css; charset=utf-8",
-		"favicon.svg": "image/svg+xml",
+		"":               "text/html; charset=utf-8",
+		"hub.js":         "text/javascript; charset=utf-8",
+		"hub_core.js":    "text/javascript; charset=utf-8",
+		"hub_decide.js":  "text/javascript; charset=utf-8",
+		"hub_orch.js":    "text/javascript; charset=utf-8",
+		"hub_project.js": "text/javascript; charset=utf-8",
+		"hub.css":        "text/css; charset=utf-8",
+		"favicon.svg":    "image/svg+xml",
 	}
 	mediaType, ok := files[name]
 	if !ok || (name != "" && path.Base(name) != name) {

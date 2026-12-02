@@ -59,6 +59,10 @@ SCREEN_HEADERS = {
 _STATIC = {
     "": ("index.html", "text/html; charset=utf-8"),
     "hub.js": ("hub.js", "text/javascript; charset=utf-8"),
+    "hub_core.js": ("hub_core.js", "text/javascript; charset=utf-8"),
+    "hub_decide.js": ("hub_decide.js", "text/javascript; charset=utf-8"),
+    "hub_orch.js": ("hub_orch.js", "text/javascript; charset=utf-8"),
+    "hub_project.js": ("hub_project.js", "text/javascript; charset=utf-8"),
     "hub.css": ("hub.css", "text/css; charset=utf-8"),
     "favicon.svg": ("favicon.svg", "image/svg+xml"),
 }

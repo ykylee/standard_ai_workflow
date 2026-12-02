@@ -57,7 +57,10 @@ from workflow_kit.common import plan_claims, plan_responses  # noqa: E402
 
 STATIC = SOURCE_ROOT / "workflow_kit" / "hub" / "static"
 
-HUB_JS = (STATIC / "hub.js").read_text(encoding="utf-8")
+HUB_JS = "\n".join(
+    (STATIC / name).read_text(encoding="utf-8")
+    for name in ("hub_core.js", "hub_decide.js", "hub_orch.js", "hub_project.js", "hub.js")
+)
 if "nodes.flat(Infinity).filter((node) => node !== null && node !== undefined" not in HUB_JS:
     raise SystemExit("root render must discard null/undefined nodes before replaceChildren")
 
@@ -157,12 +160,13 @@ def case_1_2_off(tmp: Path) -> None:
 
         # 2 상대 경로 — 화면이 내리는 HTML · JS 의 주소가 '/' 로 시작하지 않는다 (R13.4).
         src_html = (STATIC / "index.html").read_text(encoding="utf-8")
-        src_js = (STATIC / "hub.js").read_text(encoding="utf-8")
+        src_js = HUB_JS
+        _, core_js, _ = _req(hub.base, "/ui/hub_core.js")
         abs_attr = re.findall(r'(?:href|src|action)="(/[^"]*)"', html + src_html)
-        abs_fetch = re.findall(r'fetch\(\s*["\'`](/[^"\'`]*)', js + src_js)
+        abs_fetch = re.findall(r'fetch\(\s*["\'`](/[^"\'`]*)', js + core_js + src_js)
         inline = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>", html) + re.findall(r'\son[a-z]+="', html)
         loc = h6.get("location") or ""
-        ok2 = (not abs_attr and not abs_fetch and not inline and "../api/" in js and s6 == 307 and loc == "ui/")
+        ok2 = (not abs_attr and not abs_fetch and not inline and "../api/" in core_js and s6 == 307 and loc == "ui/")
         _record("case 2 (상대 경로 — 링크 · 스크립트 · fetch · 리다이렉트, 인라인 스크립트 없음)", ok2,
                 f"abs_attr={abs_attr} abs_fetch={abs_fetch} inline={inline} redirect={s6} {loc!r}")
     finally:
@@ -564,7 +568,7 @@ def case_13_14_15(tmp: Path) -> None:
         # 15 프로젝트 요약 KPI + 1.x UX 규약(모바일 열 숨김 없음 · 결정 라디오 카드/클레임 트리)
         sum_doc = proj_doc.get("summary") if isinstance(proj_doc, dict) else {}
         css_src = (STATIC / "hub.css").read_text(encoding="utf-8")
-        js_src = (STATIC / "hub.js").read_text(encoding="utf-8")
+        js_src = HUB_JS
         ok15 = (st_proj == 200 and sum_doc.get("open_decision_tasks") == 1 and sum_doc.get("pending_approvals") == 1
                 and sum_doc.get("unacknowledged") == 1 and sum_doc.get("open_assignments") == 1
                 and sum_doc.get("unknown_sessions") == 0 and sum_doc.get("sessions_total") == 2

@@ -129,6 +129,7 @@
 ### 7.2 동기화 루틴
 - **스킬 승급 시**: 코드 구현 완료 후 `maturity_matrix.json`의 `stage`를 변경하고, 즉시 관련 카탈로그 문서를 갱신한다.
 - **TASK 완료 시**: 세션 종료 전, 완료된 TASK가 로드맵의 마일스톤이나 스킬 상태에 영향을 주는지 확인하고 일괄 반영한다.
+- **세션 종료 · 메모리 정리 시**: `session_handoff.md`/허브 handoff 갱신과 함께 새 도메인 용어나 모듈 경계가 생겼으면 `docs/GLOSSARY.md` 를 정리하고 `wk glossary --verify` 로 연결 경로를 확인한다.
 
 ### 7.3 자동 검증 (Workflow Linter)
 - `workflow-linter`는 `maturity_matrix.json`을 참조하여 아래 사항을 검사한다.

@@ -18,7 +18,7 @@ async function route(opts) {
   const sy = keepScroll ? window.scrollY : 0;
   if (!keepScroll) appState.dirty = false;
   const session = await api("session");
-  appState.signedInAccount = session.status === 200 && session.data.principal?.kind === "account";
+  appState.signedInAccount = session.status === 200 && (session.data.principal?.kind === "account" || Boolean(session.data.account));
   const hashUrl = new URL(location.hash.slice(1) || "/", location.href);
   const parts = hashUrl.pathname.replace(/^\/?/, "").replace(/\/$/, "").split("/").map(decodeURIComponent);
   try {

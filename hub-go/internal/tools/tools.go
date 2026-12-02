@@ -351,12 +351,12 @@ func optIntArg(args map[string]any, key string) *int {
 
 // Call executes the named hub tool under ctx using the single validation/auth gate.
 func Call(s *store.Store, name string, rawArgs any, ctx store.Ctx) (result map[string]any, callErr error) {
-	_, clean, err := Prepare(s, name, rawArgs, ctx)
+	spec, clean, err := Prepare(s, name, rawArgs, ctx)
 	if err != nil {
 		return nil, err
 	}
 	sessionID, _ := clean["session"].(string)
-	if sessionID, ok := clean["session"].(string); ok && sessionID != "" &&
+	if spec.Bundle == "token" && (sessionID != "" || name != "hub_session_start") &&
 		name != "hub_session_update" && name != "hub_wait" && name != "hub_inbox_ack" &&
 		name != "hub_orch_declare" && name != "hub_orch_transfer" {
 		if err := s.Signal(ctx, sessionID); err != nil {
@@ -364,7 +364,7 @@ func Call(s *store.Store, name string, rawArgs any, ctx store.Ctx) (result map[s
 		}
 	}
 	defer func() {
-		if callErr != nil || result == nil || name == "hub_wait" || name == "hub_inbox_ack" || name == "hub_inbox_list" || name == "hub_session_end" || name == "hub_orch_declare" || name == "hub_orch_transfer" {
+		if callErr != nil || result == nil || spec.Bundle != "token" || name == "hub_wait" || name == "hub_inbox_ack" || name == "hub_inbox_list" || name == "hub_session_end" || name == "hub_orch_declare" || name == "hub_orch_transfer" {
 			return
 		}
 		if name == "hub_session_start" {
@@ -373,9 +373,6 @@ func Call(s *store.Store, name string, rawArgs any, ctx store.Ctx) (result map[s
 					sessionID = id
 				}
 			}
-		}
-		if sessionID == "" {
-			return
 		}
 		inbox, err := s.InboxTake(ctx, sessionID, "piggyback")
 		if err != nil {
@@ -679,9 +676,9 @@ func Call(s *store.Store, name string, rawArgs any, ctx store.Ctx) (result map[s
 		return s.Report(ctx, strArg(clean, "session", ""), strArg(clean, "task_id", ""),
 			strArg(clean, "summary", ""), strArg(clean, "verification", ""), strArg(clean, "request_id", ""))
 	case "hub_orch_declare":
-		return s.OrchDeclare(ctx, strArg(clean, "session", ""))
+		return s.OrchDeclare(ctx, strArg(clean, "session", ""), strArg(clean, "callsign", ""))
 	case "hub_orch_transfer":
-		return s.OrchTransfer(ctx, strArg(clean, "session", ""))
+		return s.OrchTransfer(ctx, strArg(clean, "session", ""), strArg(clean, "callsign", ""))
 	case "hub_orch_release":
 		return s.OrchRelease(ctx, strArg(clean, "session", ""))
 	case "hub_orch_halt":
@@ -689,7 +686,7 @@ func Call(s *store.Store, name string, rawArgs any, ctx store.Ctx) (result map[s
 		return s.OrchHalt(ctx, on)
 	case "hub_orch_assign":
 		return s.OrchAssign(ctx, strArg(clean, "session", ""), strArg(clean, "task_id", ""),
-			strArg(clean, "to_session", ""), strArg(clean, "note", ""), strArg(clean, "request_id", ""))
+			strArg(clean, "to_session", ""), strArg(clean, "note", ""), strArg(clean, "request_id", ""), strArg(clean, "to_callsign", ""))
 	case "hub_orch_recall":
 		return s.OrchRecall(ctx, strArg(clean, "session", ""), strArg(clean, "task_id", ""), strArg(clean, "reason", ""))
 	case "hub_orch_message":

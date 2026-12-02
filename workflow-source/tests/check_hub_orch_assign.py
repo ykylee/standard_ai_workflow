@@ -68,7 +68,9 @@ def _assignment(e: Env, task_id: str) -> dict[str, Any]:
 def run(e: Env) -> None:
     orch = e.session("agent-a", harness_session_id="orch", kind="interactive")
     w1 = e.session("agent-b", harness_session_id="w1", kind="worker")
-    w2 = e.session("agent-a", harness_session_id="w2", kind="worker")
+    w2 = e.session("agent-c", harness_session_id="w2", kind="worker")
+    e.tok["agent-d"] = e.call("hub_callsign_register", {"project_id": e.pid, "callsign": "agent-d", "kind": "agent"},
+                              None)["token"]
 
     # 1 lease
     not_owner = e.err("hub_orch_declare", {"session": orch}, "agent-a")
@@ -95,15 +97,15 @@ def run(e: Env) -> None:
     e.call("hub_orch_declare", {"session": orch}, "owner-h", at)
     t1, t2, t3 = _task(e, "배정 하나"), _task(e, "남이 맡음"), _task(e, "끝난 세션")
     no_orch = e.err("hub_orch_assign", {"session": w1, "task_id": t1, "to_session": w2}, "agent-b", at)
-    asg = e.call("hub_orch_assign", {"session": orch, "task_id": t1, "to_session": w1, "note": "먼저"}, "agent-a", at)
-    dup = e.err("hub_orch_assign", {"session": orch, "task_id": t1, "to_session": w2}, "agent-a", at)
-    selfa = e.err("hub_orch_assign", {"session": orch, "task_id": t2, "to_session": orch}, "agent-a", at)
+    asg = e.call("hub_orch_assign", {"task_id": t1, "to_callsign": "agent-b", "note": "먼저"}, "agent-a", at)
+    dup = e.err("hub_orch_assign", {"task_id": t1, "to_session": w2}, "agent-a", at)
+    selfa = e.err("hub_orch_assign", {"task_id": t2, "to_session": orch}, "agent-a", at)
     e.call("hub_task_claim", {"id": t2}, "owner-h", at)
-    other = e.err("hub_orch_assign", {"session": orch, "task_id": t2, "to_session": w1}, "agent-a", at)
-    dead = e.session("agent-b", at, harness_session_id="dead", kind="worker")
+    other = e.err("hub_orch_assign", {"task_id": t2, "to_session": w1}, "agent-a", at)
+    dead = e.session("agent-d", at, harness_session_id="dead", kind="worker")
     with e.store.write() as c:
         c.execute("UPDATE session SET status = 'ended' WHERE id = ?", (dead,))
-    ended = e.err("hub_orch_assign", {"session": orch, "task_id": t3, "to_session": dead}, "agent-a", at)
+    ended = e.err("hub_orch_assign", {"task_id": t3, "to_session": dead}, "agent-a", at)
     msgs = [m for m in _inbox(e, "agent-b", w1, at) if m["kind"] == "assignment"]
     _record("case 2 (배정 — 403 · offered + 메시지 · 409 · 자기 배정 · 남이 맡음 · 끝난 세션)",
             no_orch == "not_orchestrator" and asg["assignment"]["state"] == "offered" and dup == "assignment_taken"
@@ -130,12 +132,12 @@ def run(e: Env) -> None:
 
     # 4 거절 · 미확인
     t5, t6 = _task(e, "거절"), _task(e, "무확인")
-    m5 = e.call("hub_orch_assign", {"session": orch, "task_id": t5, "to_session": w2}, "agent-a", at)["assignment"]["message_id"]
-    e.call("hub_orch_assign", {"session": orch, "task_id": t6, "to_session": w2}, "agent-a", at)
-    e.call("hub_task_list", {"session": w2}, "agent-a", at)  # 둘 다 실림
-    e.call("hub_inbox_ack", {"session": w2, "message_id": m5, "decision": "decline", "reason": "권한 밖"}, "agent-a", at)
+    m5 = e.call("hub_orch_assign", {"task_id": t5, "to_session": w2}, "agent-a", at)["assignment"]["message_id"]
+    e.call("hub_orch_assign", {"task_id": t6, "to_session": w2}, "agent-a", at)
+    e.call("hub_task_list", {"session": w2}, "agent-c", at)  # 둘 다 실림
+    e.call("hub_inbox_ack", {"message_id": m5, "decision": "decline", "reason": "권한 밖"}, "agent-c", at)
     later = at + timedelta(minutes=11)
-    e.call("hub_task_list", {"session": orch}, "agent-a", later)  # 게으른 판정을 돌린다 (+ lease 갱신)
+    e.call("hub_task_list", {}, "agent-a", later)  # 게으른 판정을 돌린다 (+ lease 갱신)
     notes = [m["body"] for m in _inbox(e, "agent-a", orch, later) if m["body"].get("event") == "assignment_returned"]
     reasons = {n["task_id"]: n["reason"] for n in notes}
     _record("case 4 (거절 · 미확인 → returned + 오케스트레이터 앞 이유)",
@@ -158,41 +160,41 @@ def run(e: Env) -> None:
 
     # 6 회수 · 세션 끝 · 24시간
     t8, t9, t10 = _task(e, "회수"), _task(e, "세션 끝"), _task(e, "24시간")
-    e.call("hub_orch_assign", {"session": orch, "task_id": t8, "to_session": w2}, "agent-a", later)
-    rc = e.call("hub_orch_recall", {"session": orch, "task_id": t8, "reason": "우선순위"}, "agent-a", later)
-    released = [m for m in _inbox(e, "agent-a", w2, later) if m["kind"] == "release" and m.get("task_id") == t8]
-    w3 = e.session("agent-b", later, harness_session_id="w3", kind="worker")
-    e.call("hub_orch_assign", {"session": orch, "task_id": t9, "to_session": w3}, "agent-a", later)
-    e.call("hub_session_end", {"session": w3, "handoff": {"baseline": "b", "focus": "f", "in_progress": [],
-                                                          "blocked": [], "recent_done": [], "next": [], "risks": []}},
-           "agent-b", later)
+    e.call("hub_orch_assign", {"task_id": t8, "to_session": w2}, "agent-a", later)
+    rc = e.call("hub_orch_recall", {"task_id": t8, "reason": "우선순위"}, "agent-a", later)
+    released = [m for m in _inbox(e, "agent-c", w2, later) if m["kind"] == "release" and m.get("task_id") == t8]
+    w3 = e.session("agent-d", later, harness_session_id="w3", kind="worker")
+    e.call("hub_orch_assign", {"task_id": t9, "to_session": w3}, "agent-a", later)
+    e.call("hub_session_end", {"handoff": {"baseline": "b", "focus": "f", "in_progress": [],
+                                           "blocked": [], "recent_done": [], "next": [], "risks": []}},
+           "agent-d", later)
     w3_status = {s["id"]: s["status"] for s in e.call("hub_session_list", {}, "owner-h", later)["sessions"]}.get(w3)
-    m10 = e.call("hub_orch_assign", {"session": orch, "task_id": t10, "to_session": w1}, "agent-a", later)["assignment"]["message_id"]
-    e.call("hub_inbox_ack", {"session": w1, "message_id": m10, "decision": "accept"}, "agent-b", later)
+    m10 = e.call("hub_orch_assign", {"task_id": t10, "to_session": w1}, "agent-a", later)["assignment"]["message_id"]
+    e.call("hub_inbox_ack", {"message_id": m10, "decision": "accept"}, "agent-b", later)
     day = later + timedelta(hours=25)
-    # 살아 있지만 진척이 없는 세션 — 중간에 신호는 온다. 신호까지 24시간 끊기면 세션 자체가 만료된다
+    # 살아 있지만 진척이 없는 콜사인 — 중간에 신호는 온다. 신호까지 24시간 끊기면 세션 자체가 만료된다
     # (TASK-2026-11-26-claude-plex-019 — 그것은 check_hub_orch case 13 이 잰다).
     half = later + timedelta(hours=12)
-    e.call("hub_task_list", {"session": w1}, "agent-b", half)
-    e.call("hub_task_list", {"session": orch}, "agent-a", half)
-    e.call("hub_task_list", {"session": w1}, "agent-b", day)
-    _record("case 6 (회수 · 세션 끝 · 24시간 진척 없음 → returned)",
-            rc["state"] == "returned" and len(released) == 1 and _assignment(e, t9)["state"] == "returned"
-            and _assignment(e, t9)["return_reason"] == "session_ended" and w3_status == "ended"
+    e.call("hub_task_list", {}, "agent-b", half)
+    e.call("hub_task_list", {}, "agent-a", half)
+    e.call("hub_task_list", {}, "agent-b", day)
+    _record("case 6 (회수 · 세션 끝에도 콜사인 배정 유지 · 24시간 진척 없음 → returned)",
+            rc["state"] == "returned" and len(released) == 1 and _assignment(e, t9)["state"] == "offered"
+            and w3_status == "ended"
             and _assignment(e, t10)["state"] == "returned" and _assignment(e, t10)["return_reason"] == "stale_24h",
             f"rc={rc} released={len(released)} t9={_assignment(e, t9)} w3={w3_status} t10={_assignment(e, t10)}")
 
     # 7 정지 (lease 는 24시간 동안 끊겼으니 다시 지정)
     at7 = day + timedelta(minutes=1)
-    e.call("hub_orch_declare", {"session": orch}, "owner-h", at7)
+    e.call("hub_orch_declare", {"callsign": "agent-a"}, "owner-h", at7)
     ww = e.session("agent-b", at7, harness_session_id="ww", kind="worker")
-    Orchestration(e.store).wait_poll(e.ctx("agent-b", at7), ww, first=True)  # 대기 중
-    note_before = e.call("hub_orch_message", {"session": orch, "to": ww, "body": "정지 전 메모"}, "agent-a", at7)
+    Orchestration(e.store).wait_poll(e.ctx("agent-b", at7), first=True)  # 대기 중
+    note_before = e.call("hub_orch_message", {"to": "agent-b", "body": "정지 전 메모"}, "agent-a", at7)
     h = e.call("hub_orch_halt", {"on": True}, "owner-h", at7)
     t11 = _task(e, "정지 중")
-    blocked_assign = e.err("hub_orch_assign", {"session": orch, "task_id": t11, "to_session": w1}, "agent-a", at7)
-    blocked_note = e.err("hub_orch_message", {"session": orch, "to": w1, "body": "x"}, "agent-a", at7)
-    ok_release = e.call("hub_orch_message", {"session": orch, "to": w1, "body": "그만", "kind": "release"}, "agent-a", at7)
+    blocked_assign = e.err("hub_orch_assign", {"task_id": t11, "to_callsign": "agent-b"}, "agent-a", at7)
+    blocked_note = e.err("hub_orch_message", {"to": "agent-b", "body": "x"}, "agent-a", at7)
+    ok_release = e.call("hub_orch_message", {"to": "agent-c", "body": "그만", "kind": "release"}, "agent-a", at7)
     pig = e.call("hub_task_list", {"session": ww}, "agent-b", at7).get("hub_inbox", {}).get("messages", [])
     kinds = sorted(m["kind"] for m in pig)
     e.call("hub_orch_halt", {"on": False}, "owner-h", at7)

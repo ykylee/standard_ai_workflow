@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ykylee/standard_ai_workflow/hub-go/internal/db"
+	"github.com/ykylee/standard_ai_workflow/hub-go/internal/pytext"
 )
 
 const orchestratorLeaseTTL = 15 * time.Minute
@@ -79,7 +80,7 @@ func (s *Store) orchestratorAddress(tx *sql.Tx, ctx Ctx, pid string) (string, st
 		return "", "", err
 	}
 	if l != nil {
-		return "session", l["session_id"].(string), nil
+		return "callsign", l["callsign"].(string), nil
 	}
 	var owner string
 	err = tx.QueryRow("SELECT owner_callsign FROM project WHERE id=?", pid).Scan(&owner)
@@ -91,24 +92,66 @@ func (s *Store) needOrchestrator(tx *sql.Tx, ctx Ctx, session any) (*Principal, 
 	if err != nil {
 		return nil, nil, err
 	}
+	if sid, ok := session.(string); ok && sid != "" {
+		if err := s.checkOwnSession(tx, p, sid); err != nil {
+			return nil, nil, err
+		}
+	}
 	l, err := s.orchestratorLease(tx, ctx, p.ProjectID)
 	if err != nil {
 		return nil, nil, err
 	}
-	sid, ok := session.(string)
-	if l == nil || !ok || l["session_id"] != sid || l["callsign"] != p.Callsign {
-		return nil, nil, &HubError{Status: 403, Code: "not_orchestrator", Message: "지정된 오케스트레이터 세션만 — session 인자에 그 세션 ID 를 실어요"}
+	if l == nil || l["callsign"] != p.Callsign {
+		return nil, nil, &HubError{Status: 403, Code: "not_orchestrator", Message: "지정된 오케스트레이터 콜사인만 할 수 있어요"}
 	}
 	return p, l, nil
 }
 
-func (s *Store) OrchDeclare(ctx Ctx, session string) (map[string]any, error) {
+func (s *Store) targetCallsignAndSession(tx *sql.Tx, pid, session, callsign string) (string, string, error) {
+	if session != "" {
+		target, err := s.activeSession(tx, pid, session)
+		if err != nil {
+			return "", "", err
+		}
+		return target["callsign"].(string), target["id"].(string), nil
+	}
+	if pytext.Strip(callsign) == "" {
+		return "", "", InvalidField("session", "대상 콜사인(callsign) 또는 세션 ID(session)가 필요해요")
+	}
+	var one int
+	err := tx.QueryRow("SELECT 1 FROM callsign WHERE project_id=? AND id=? AND revoked_at IS NULL", pid, callsign).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", NotFound("콜사인이 없어요: " + callsign)
+	}
+	if err != nil {
+		return "", "", err
+	}
+	var sid string
+	err = tx.QueryRow("SELECT id FROM session WHERE project_id=? AND callsign=? AND status='active' ORDER BY last_signal_at DESC, rowid DESC LIMIT 1", pid, callsign).Scan(&sid)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", "", err
+	}
+	return callsign, sid, nil
+}
+
+func nullableStr(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+func (s *Store) OrchDeclare(ctx Ctx, session string, callsign ...string) (map[string]any, error) {
 	p, err := needOwner(ctx)
 	if err != nil {
 		return nil, err
 	}
+	csArg := ""
+	if len(callsign) > 0 {
+		csArg = callsign[0]
+	}
 	return s.withWriteTx(func(tx *sql.Tx) (map[string]any, error) {
-		target, err := s.activeSession(tx, p.ProjectID, session)
+		call, sid, err := s.targetCallsignAndSession(tx, p.ProjectID, session, csArg)
 		if err != nil {
 			return nil, err
 		}
@@ -120,28 +163,34 @@ func (s *Store) OrchDeclare(ctx Ctx, session string) (map[string]any, error) {
 			return nil, &HubError{Status: 409, Code: "orchestrator_exists", Message: "오케스트레이터가 이미 있어요 — 바꾸려면 hub_orch_transfer"}
 		}
 		expires := db.FormatISO(ctx.Now.Add(orchestratorLeaseTTL))
-		sid := target["id"].(string)
-		call := target["callsign"].(string)
 		if _, err := tx.Exec("INSERT INTO orchestrator_lease(project_id,session_id,callsign,declared_by,declared_at,expires_at) VALUES(?,?,?,?,?,?)", p.ProjectID, sid, call, p.Callsign, db.FormatISO(ctx.Now), expires); err != nil {
 			return nil, err
 		}
-		if err := s.RecordEvent(tx, ctx, &p.ProjectID, "orchestrator_lease", sid, "declare", nil, map[string]any{"session": sid, "callsign": call}, nil); err != nil {
+		targetID := sid
+		if targetID == "" {
+			targetID = call
+		}
+		if err := s.RecordEvent(tx, ctx, &p.ProjectID, "orchestrator_lease", targetID, "declare", nil, map[string]any{"session": nullableStr(sid), "callsign": call}, nil); err != nil {
 			return nil, err
 		}
-		if _, err := s.EnqueueMessage(tx, ctx, p.ProjectID, "session", sid, "note", map[string]any{"event": "orchestrator_declared", "text": "이 세션이 프로젝트 오케스트레이터로 지정됐다 — hub_session_list 로 세션을 보고 hub_orch_assign 으로 배정한다"}, p.Callsign, "", false, ""); err != nil {
+		if _, err := s.EnqueueMessage(tx, ctx, p.ProjectID, "callsign", call, "note", map[string]any{"event": "orchestrator_declared", "text": "이 콜사인이 프로젝트 오케스트레이터로 지정됐다 — hub_session_list 로 상태를 보고 hub_orch_assign 으로 배정한다"}, p.Callsign, "", false, ""); err != nil {
 			return nil, err
 		}
-		return map[string]any{"orchestrator": map[string]any{"session": sid, "callsign": call, "expires_at": expires}}, nil
+		return map[string]any{"orchestrator": map[string]any{"session": nullableStr(sid), "callsign": call, "expires_at": expires}}, nil
 	})
 }
 
-func (s *Store) OrchTransfer(ctx Ctx, session string) (map[string]any, error) {
+func (s *Store) OrchTransfer(ctx Ctx, session string, callsign ...string) (map[string]any, error) {
 	p, err := needOwner(ctx)
 	if err != nil {
 		return nil, err
 	}
+	csArg := ""
+	if len(callsign) > 0 {
+		csArg = callsign[0]
+	}
 	return s.withWriteTx(func(tx *sql.Tx) (map[string]any, error) {
-		target, err := s.activeSession(tx, p.ProjectID, session)
+		call, sid, err := s.targetCallsignAndSession(tx, p.ProjectID, session, csArg)
 		if err != nil {
 			return nil, err
 		}
@@ -152,25 +201,27 @@ func (s *Store) OrchTransfer(ctx Ctx, session string) (map[string]any, error) {
 		if old == nil {
 			return nil, &HubError{Status: 409, Code: "no_orchestrator", Message: "지금 오케스트레이터가 없어요 — hub_orch_declare 로 지정해요"}
 		}
-		sid := target["id"].(string)
-		call := target["callsign"].(string)
 		expiry := db.FormatISO(ctx.Now.Add(orchestratorLeaseTTL))
 		if _, err := tx.Exec("UPDATE orchestrator_lease SET session_id=?,callsign=?,expires_at=?,version=version+1 WHERE project_id=?", sid, call, expiry, p.ProjectID); err != nil {
 			return nil, err
 		}
-		if err := s.RecordEvent(tx, ctx, &p.ProjectID, "orchestrator_lease", sid, "transfer", map[string]any{"session": old["session_id"]}, map[string]any{"session": sid}, nil); err != nil {
+		targetID := sid
+		if targetID == "" {
+			targetID = call
+		}
+		if err := s.RecordEvent(tx, ctx, &p.ProjectID, "orchestrator_lease", targetID, "transfer", map[string]any{"session": old["session_id"], "callsign": old["callsign"]}, map[string]any{"session": nullableStr(sid), "callsign": call}, nil); err != nil {
 			return nil, err
 		}
 		var n int
 		if err := tx.QueryRow("SELECT COUNT(*) FROM assignment WHERE project_id=? AND state IN ('offered','accepted')", p.ProjectID).Scan(&n); err != nil {
 			return nil, err
 		}
-		for _, x := range []struct{ id, msg string }{{sid, fmt.Sprintf("오케스트레이터를 넘겨받았다 — 열린 배정 %d건", n)}, {old["session_id"].(string), "오케스트레이터가 다른 세션으로 넘어갔다 — 배정 · 메시지를 더 보내지 않는다"}} {
-			if _, err := s.EnqueueMessage(tx, ctx, p.ProjectID, "session", x.id, "note", map[string]any{"event": "orchestrator_transfer", "text": x.msg}, p.Callsign, "", false, ""); err != nil {
+		for _, x := range []struct{ id, msg string }{{call, fmt.Sprintf("오케스트레이터를 넘겨받았다 — 열린 배정 %d건", n)}, {old["callsign"].(string), "오케스트레이터가 다른 콜사인으로 넘어갔다 — 배정 · 메시지를 더 보내지 않는다"}} {
+			if _, err := s.EnqueueMessage(tx, ctx, p.ProjectID, "callsign", x.id, "note", map[string]any{"event": "orchestrator_transfer", "text": x.msg}, p.Callsign, "", false, ""); err != nil {
 				return nil, err
 			}
 		}
-		return map[string]any{"orchestrator": map[string]any{"session": sid, "callsign": call}, "open_assignments": n}, nil
+		return map[string]any{"orchestrator": map[string]any{"session": nullableStr(sid), "callsign": call}, "open_assignments": n}, nil
 	})
 }
 
@@ -188,13 +239,17 @@ func (s *Store) OrchRelease(ctx Ctx, session string) (map[string]any, error) {
 			return map[string]any{"released": false, "note": "오케스트레이터가 없다"}, nil
 		}
 		owner := p.Role == "owner" && p.CallsignKind == "human" && p.HumanApproved
-		if !owner && session != l["session_id"] {
-			return nil, Forbidden("owner 나 오케스트레이터 세션 자신만 lease 를 풀어요")
+		if !owner && l["callsign"] != p.Callsign {
+			return nil, Forbidden("owner 나 오케스트레이터 콜사인 자신만 lease 를 풀어요")
 		}
 		if _, err := tx.Exec("DELETE FROM orchestrator_lease WHERE project_id=?", p.ProjectID); err != nil {
 			return nil, err
 		}
-		if err := s.RecordEvent(tx, ctx, &p.ProjectID, "orchestrator_lease", l["session_id"].(string), "release", map[string]any{"session": l["session_id"]}, nil, nil); err != nil {
+		targetID, _ := l["session_id"].(string)
+		if targetID == "" {
+			targetID, _ = l["callsign"].(string)
+		}
+		if err := s.RecordEvent(tx, ctx, &p.ProjectID, "orchestrator_lease", targetID, "release", map[string]any{"session": l["session_id"], "callsign": l["callsign"]}, nil, nil); err != nil {
 			return nil, err
 		}
 		return map[string]any{"released": true}, nil
@@ -251,9 +306,13 @@ func (s *Store) OrchHalt(ctx Ctx, on bool) (map[string]any, error) {
 	})
 }
 
-func (s *Store) OrchAssign(ctx Ctx, session, taskID, toSession, note, requestID string) (map[string]any, error) {
+func (s *Store) OrchAssign(ctx Ctx, session, taskID, toSession, note, requestID string, toCallsign ...string) (map[string]any, error) {
 	if err := ScanSecrets(note, "note"); err != nil {
 		return nil, err
+	}
+	toCSArg := ""
+	if len(toCallsign) > 0 {
+		toCSArg = toCallsign[0]
 	}
 	return s.Idempotent(ctx, requestID, func(tx *sql.Tx) (map[string]any, error) {
 		p, l, err := s.needOrchestrator(tx, ctx, session)
@@ -270,46 +329,78 @@ func (s *Store) OrchAssign(ctx Ctx, session, taskID, toSession, note, requestID 
 		if task["status"] == "done" {
 			return nil, &HubError{Status: 409, Code: "task_done", Message: "닫힌 task 는 배정할 수 없어요"}
 		}
-		target, err := s.activeSession(tx, p.ProjectID, toSession)
-		if err != nil {
-			return nil, err
+		var targetCallsign, targetSession string
+		if toSession != "" {
+			target, err := s.activeSession(tx, p.ProjectID, toSession)
+			if err != nil {
+				return nil, err
+			}
+			targetCallsign = target["callsign"].(string)
+			targetSession = target["id"].(string)
+			var delivery string
+			if err := tx.QueryRow("SELECT delivery_json FROM session WHERE project_id=? AND id=?", p.ProjectID, targetSession).Scan(&delivery); err != nil {
+				return nil, err
+			}
+			var paths []string
+			if err := json.Unmarshal([]byte(delivery), &paths); err != nil {
+				return nil, err
+			}
+			if len(paths) == 0 {
+				return nil, &HubError{Status: 409, Code: "no_delivery_path", Message: "그 세션에 전달 경로가 없어요", Detail: map[string]any{"session": targetSession}}
+			}
+		} else if pytext.Strip(toCSArg) != "" {
+			targetCallsign = toCSArg
+			var one int
+			err := tx.QueryRow("SELECT 1 FROM callsign WHERE project_id=? AND id=? AND revoked_at IS NULL", p.ProjectID, targetCallsign).Scan(&one)
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, NotFound("콜사인이 없어요: " + targetCallsign)
+			}
+			if err != nil {
+				return nil, err
+			}
+			var delivery string
+			err = tx.QueryRow("SELECT id, delivery_json FROM session WHERE project_id=? AND callsign=? AND status='active' ORDER BY last_signal_at DESC, rowid DESC LIMIT 1", p.ProjectID, targetCallsign).Scan(&targetSession, &delivery)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return nil, err
+			}
+			if err == nil {
+				var paths []string
+				if err := json.Unmarshal([]byte(delivery), &paths); err != nil {
+					return nil, err
+				}
+				if len(paths) == 0 {
+					return nil, &HubError{Status: 409, Code: "no_delivery_path", Message: "그 세션에 전달 경로가 없어요", Detail: map[string]any{"session": targetSession}}
+				}
+			}
+		} else {
+			return nil, InvalidField("to_callsign", "대상 콜사인(to_callsign) 또는 세션 ID(to_session)가 필요해요")
 		}
-		if target["id"] == l["session_id"] {
+		if targetCallsign == l["callsign"] {
 			return nil, &HubError{Status: 409, Code: "self_assignment", Message: "오케스트레이터는 자기에게 배정하지 않아요 — 직접 hub_task_claim (Q3)"}
 		}
-		var delivery string
-		if err := tx.QueryRow("SELECT delivery_json FROM session WHERE project_id=? AND id=?", p.ProjectID, toSession).Scan(&delivery); err != nil {
-			return nil, err
-		}
-		var paths []string
-		if err := json.Unmarshal([]byte(delivery), &paths); err != nil {
-			return nil, err
-		}
-		if len(paths) == 0 {
-			return nil, &HubError{Status: 409, Code: "no_delivery_path", Message: "그 세션에 전달 경로가 없어요", Detail: map[string]any{"session": toSession}}
-		}
 		assignee, _ := task["assignee"].(string)
-		if assignee != "" && assignee != target["callsign"] {
-			return nil, &HubError{Status: 409, Code: "already_claimed", Message: assignee + " 가 맡고 있어요 — 그 콜사인의 세션에만 배정해요", Detail: map[string]any{"assignee": assignee}}
+		if assignee != "" && assignee != targetCallsign {
+			return nil, &HubError{Status: 409, Code: "already_claimed", Message: assignee + " 가 맡고 있어요 — 그 콜사인에만 배정해요", Detail: map[string]any{"assignee": assignee}}
 		}
 		var title string
 		if err := tx.QueryRow("SELECT title FROM task WHERE project_id=? AND id=?", p.ProjectID, taskID).Scan(&title); err != nil {
 			return nil, err
 		}
-		mid, err := s.EnqueueMessage(tx, ctx, p.ProjectID, "session", toSession, "assignment", map[string]any{"task_id": taskID, "title": title, "note": note, "do": "hub_inbox_ack(accept) 로 받고 수행 — 끝나면 hub_report"}, p.Callsign, session, true, taskID)
+		fromSess, _ := l["session_id"].(string)
+		mid, err := s.EnqueueMessage(tx, ctx, p.ProjectID, "callsign", targetCallsign, "assignment", map[string]any{"task_id": taskID, "title": title, "note": note, "do": "hub_inbox_ack(accept) 로 받고 수행 — 끝나면 hub_report"}, p.Callsign, fromSess, true, taskID)
 		if err != nil {
 			return nil, err
 		}
-		if _, err := tx.Exec("INSERT INTO assignment(project_id,task_id,session_id,callsign,message_id,state,offered_at) VALUES(?,?,?,?,?,'offered',?)", p.ProjectID, taskID, toSession, target["callsign"], mid, db.FormatISO(ctx.Now)); err != nil {
+		if _, err := tx.Exec("INSERT INTO assignment(project_id,task_id,session_id,callsign,message_id,state,offered_at) VALUES(?,?,?,?,?,'offered',?)", p.ProjectID, taskID, targetSession, targetCallsign, mid, db.FormatISO(ctx.Now)); err != nil {
 			if strings.Contains(strings.ToLower(err.Error()), "unique") {
 				return nil, &HubError{Status: 409, Code: "assignment_taken", Message: "이 task 에는 열린 배정이 있어요 — 회수(hub_orch_recall) 뒤 다시", Detail: map[string]any{"task_id": taskID}}
 			}
 			return nil, err
 		}
-		if err := s.RecordEvent(tx, ctx, &p.ProjectID, "assignment", taskID, "offer", nil, map[string]any{"session": toSession, "message_id": mid}, nil); err != nil {
+		if err := s.RecordEvent(tx, ctx, &p.ProjectID, "assignment", taskID, "offer", nil, map[string]any{"callsign": targetCallsign, "session": nullableStr(targetSession), "message_id": mid}, nil); err != nil {
 			return nil, err
 		}
-		return map[string]any{"assignment": map[string]any{"task_id": taskID, "session": toSession, "state": "offered", "message_id": mid}}, nil
+		return map[string]any{"assignment": map[string]any{"task_id": taskID, "callsign": targetCallsign, "session": nullableStr(targetSession), "state": "offered", "message_id": mid}}, nil
 	})
 }
 
@@ -319,8 +410,8 @@ func (s *Store) OrchRecall(ctx Ctx, session, taskID, reason string) (map[string]
 		if err != nil {
 			return nil, err
 		}
-		var sid string
-		err = tx.QueryRow("SELECT session_id FROM assignment WHERE project_id=? AND task_id=? AND state IN ('offered','accepted')", p.ProjectID, taskID).Scan(&sid)
+		var callsign string
+		err = tx.QueryRow("SELECT callsign FROM assignment WHERE project_id=? AND task_id=? AND state IN ('offered','accepted')", p.ProjectID, taskID).Scan(&callsign)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, &HubError{Status: 409, Code: "assignment_not_open", Message: "열린 배정이 없어요", Detail: map[string]any{"task_id": taskID}}
 		}
@@ -330,7 +421,7 @@ func (s *Store) OrchRecall(ctx Ctx, session, taskID, reason string) (map[string]
 		if err := s.returnOfferedAssignment(tx, ctx, p.ProjectID, taskID, "recall: "+reason); err != nil {
 			return nil, err
 		}
-		if _, err := s.EnqueueMessage(tx, ctx, p.ProjectID, "session", sid, "release", map[string]any{"event": "assignment_recalled", "task_id": taskID, "reason": reason, "text": "배정이 회수됐다 — 이 task 의 일을 멈춘다 (맡은 것은 hub_task_release 로 놓는다)"}, p.Callsign, session, true, taskID); err != nil {
+		if _, err := s.EnqueueMessage(tx, ctx, p.ProjectID, "callsign", callsign, "release", map[string]any{"event": "assignment_recalled", "task_id": taskID, "reason": reason, "text": "배정이 회수됐다 — 이 task 의 일을 멈춘다 (맡은 것은 hub_task_release 로 놓는다)"}, p.Callsign, session, true, taskID); err != nil {
 			return nil, err
 		}
 		return map[string]any{"task_id": taskID, "state": "returned"}, nil

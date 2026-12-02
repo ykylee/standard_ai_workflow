@@ -270,8 +270,13 @@ func (s *Store) InboxAck(ctx Ctx, sessionID, messageID, decision, reason, reques
 		return nil, err
 	}
 	return s.Idempotent(ctx, requestID, func(tx *sql.Tx) (map[string]any, error) {
-		if err := s.checkOwnSession(tx, p, sessionID); err != nil {
+		sid, err := s.resolveSessionID(tx, p, sessionID, false)
+		if err != nil {
 			return nil, err
+		}
+		ackBy := sid
+		if ackBy == "" {
+			ackBy = p.Callsign
 		}
 		m, err := scanInboxMessage(tx.QueryRow(inboxSelect+" WHERE project_id=? AND id=?", p.ProjectID, messageID))
 		if errors.Is(err, sql.ErrNoRows) {
@@ -280,13 +285,18 @@ func (s *Store) InboxAck(ctx Ctx, sessionID, messageID, decision, reason, reques
 		if err != nil {
 			return nil, err
 		}
-		mine := (m.toKind == "session" && m.toID == sessionID) || (m.toKind == "callsign" && m.toID == p.Callsign)
+		mine := (m.toKind == "session" && sid != "" && m.toID == sid) || (m.toKind == "callsign" && m.toID == p.Callsign)
 		tidy := m.state == "unacknowledged" && decision == "seen"
-		if !mine && tidy && m.toKind == "session" {
-			// 받은 세션이 끝났으면 같은 콜사인의 다른 세션이 정리한다.
+		if !mine && m.toKind == "session" {
 			var n int
-			if err := tx.QueryRow("SELECT COUNT(*) FROM session WHERE project_id=? AND id=? AND callsign=? AND status='ended'", p.ProjectID, m.toID, p.Callsign).Scan(&n); err != nil {
-				return nil, err
+			if tidy {
+				if err := tx.QueryRow("SELECT COUNT(*) FROM session WHERE project_id=? AND id=? AND callsign=? AND status='ended'", p.ProjectID, m.toID, p.Callsign).Scan(&n); err != nil {
+					return nil, err
+				}
+			} else if sessionID == "" {
+				if err := tx.QueryRow("SELECT COUNT(*) FROM session WHERE project_id=? AND id=? AND callsign=?", p.ProjectID, m.toID, p.Callsign).Scan(&n); err != nil {
+					return nil, err
+				}
 			}
 			mine = n > 0
 		}
@@ -297,7 +307,7 @@ func (s *Store) InboxAck(ctx Ctx, sessionID, messageID, decision, reason, reques
 			return nil, &HubError{Status: 403, Code: "human_decision_required", Message: "사람이 웹 허브 확인 요청 메뉴에서 결정해야 해요"}
 		}
 		if m.state == "acked" || m.state == "declined" {
-			if m.state == target && m.ackBySession == sessionID {
+			if m.state == target && (m.ackBySession == ackBy || (sid != "" && m.ackBySession == sid) || m.ackBySession == p.Callsign) {
 				return map[string]any{"message_id": messageID, "state": m.state, "unchanged": true}, nil
 			}
 			return nil, &HubError{Status: 409, Code: "already_acked", Message: "이미 확인한 메시지예요", Detail: map[string]any{"state": m.state, "by_session": m.ackBySession}}
@@ -306,16 +316,16 @@ func (s *Store) InboxAck(ctx Ctx, sessionID, messageID, decision, reason, reques
 			return nil, &HubError{Status: 409, Code: "ack_too_late", Message: "확인 상한(10분)이 지난 메시지예요 — 수락 · 거절은 못 하고 decision=seen 으로 정리만 해요", Detail: map[string]any{"state": m.state}}
 		}
 		if m.kind == "assignment" && (decision == "accept" || decision == "decline") {
-			var taskID, assignmentSession, assignmentState string
-			err := tx.QueryRow("SELECT task_id,session_id,state FROM assignment WHERE project_id=? AND message_id=?", p.ProjectID, messageID).Scan(&taskID, &assignmentSession, &assignmentState)
+			var taskID, assignmentCallsign, assignmentState string
+			err := tx.QueryRow("SELECT task_id,callsign,state FROM assignment WHERE project_id=? AND message_id=?", p.ProjectID, messageID).Scan(&taskID, &assignmentCallsign, &assignmentState)
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil, &HubError{Status: 409, Code: "assignment_not_open", Message: "열린 배정이 아니에요", Detail: map[string]any{"message_id": messageID}}
 			}
 			if err != nil {
 				return nil, err
 			}
-			if assignmentSession != sessionID || assignmentState != "offered" {
-				return nil, &HubError{Status: 409, Code: "assignment_not_open", Message: "이 세션 앞의 열린 배정이 아니에요 (회수 · 되돌림 · 다른 세션)", Detail: map[string]any{"message_id": messageID}}
+			if assignmentCallsign != p.Callsign || assignmentState != "offered" {
+				return nil, &HubError{Status: 409, Code: "assignment_not_open", Message: "이 콜사인 앞의 열린 배정이 아니에요 (회수 · 되돌림 · 다른 콜사인)", Detail: map[string]any{"message_id": messageID}}
 			}
 			if decision == "accept" {
 				if _, err := s.versionedUpdateIn(tx, ctx, p, taskID, nil, "claim", func(before map[string]any, principal *Principal, _ *sql.Tx) (map[string]any, error) {
@@ -323,7 +333,7 @@ func (s *Store) InboxAck(ctx Ctx, sessionID, messageID, decision, reason, reques
 				}); err != nil {
 					return nil, err
 				}
-				if _, err := tx.Exec("UPDATE assignment SET state='accepted',accepted_at=?,version=version+1 WHERE project_id=? AND task_id=? AND state='offered'", db.FormatISO(ctx.Now), p.ProjectID, taskID); err != nil {
+				if _, err := tx.Exec("UPDATE assignment SET state='accepted',session_id=COALESCE(NULLIF(?,''),session_id),accepted_at=?,version=version+1 WHERE project_id=? AND task_id=? AND state='offered'", sid, db.FormatISO(ctx.Now), p.ProjectID, taskID); err != nil {
 					return nil, err
 				}
 				if err := s.RecordEvent(tx, ctx, &p.ProjectID, "assignment", taskID, "accept", map[string]any{"state": "offered"}, map[string]any{"state": "accepted"}, nil); err != nil {
@@ -335,11 +345,13 @@ func (s *Store) InboxAck(ctx Ctx, sessionID, messageID, decision, reason, reques
 				}
 			}
 		}
-		if _, err := tx.Exec("UPDATE inbox_message SET state=?,acked_at=?,ack_by_session=?,ack_reason=?,version=version+1 WHERE project_id=? AND id=?", target, db.FormatISO(ctx.Now), sessionID, reason, p.ProjectID, messageID); err != nil {
+		if _, err := tx.Exec("UPDATE inbox_message SET state=?,acked_at=?,ack_by_session=?,ack_reason=?,version=version+1 WHERE project_id=? AND id=?", target, db.FormatISO(ctx.Now), ackBy, reason, p.ProjectID, messageID); err != nil {
 			return nil, err
 		}
-		if _, err := tx.Exec("UPDATE session SET last_signal_at=?,idle_waits=0 WHERE project_id=? AND id=?", db.FormatISO(ctx.Now), p.ProjectID, sessionID); err != nil {
-			return nil, err
+		if sid != "" {
+			if _, err := tx.Exec("UPDATE session SET last_signal_at=?,idle_waits=0 WHERE project_id=? AND id=?", db.FormatISO(ctx.Now), p.ProjectID, sid); err != nil {
+				return nil, err
+			}
 		}
 		if err := s.RecordEvent(tx, ctx, &p.ProjectID, "inbox_message", messageID, "ack:"+decision, map[string]any{"state": m.state}, map[string]any{"state": target, "reason": reason}, nil); err != nil {
 			return nil, err
@@ -471,13 +483,20 @@ func (s *Store) WaitPoll(ctx Ctx, sessionID string, first bool) (map[string]any,
 	if err != nil {
 		return nil, err
 	}
-	if err := s.withSessionCheck(p, sessionID); err != nil {
-		return nil, err
-	}
 	var allowWait, idleWaits, reviewIdeas int
-	err = s.pool.QueryRow("SELECT allow_wait,idle_waits,review_ideas FROM session WHERE project_id=? AND id=? AND callsign=? AND status='active'", p.ProjectID, sessionID, p.Callsign).Scan(&allowWait, &idleWaits, &reviewIdeas)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, &HubError{Status: 404, Code: "not_found", Message: "세션이 없어요: " + sessionID}
+	if sessionID != "" {
+		if err := s.withSessionCheck(p, sessionID); err != nil {
+			return nil, err
+		}
+		err = s.pool.QueryRow("SELECT allow_wait,idle_waits,review_ideas FROM session WHERE project_id=? AND id=? AND callsign=? AND status='active'", p.ProjectID, sessionID, p.Callsign).Scan(&allowWait, &idleWaits, &reviewIdeas)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, &HubError{Status: 404, Code: "not_found", Message: "세션이 없어요: " + sessionID}
+		}
+	} else {
+		err = s.pool.QueryRow("SELECT id,allow_wait,idle_waits,review_ideas FROM session WHERE project_id=? AND callsign=? AND status='active' ORDER BY last_signal_at DESC, rowid DESC LIMIT 1", p.ProjectID, p.Callsign).Scan(&sessionID, &allowWait, &idleWaits, &reviewIdeas)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, &HubError{Status: 409, Code: "no_active_session", Message: "열린 세션이 없어요 — hub_session_start 로 세션을 열어요"}
+		}
 	}
 	if err != nil {
 		return nil, err
@@ -516,8 +535,14 @@ func (s *Store) WaitTimeout(ctx Ctx, sessionID string, waitedS int) (map[string]
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.pool.Exec("UPDATE session SET waiting_since=NULL,idle_waits=idle_waits+1,last_signal_at=? WHERE project_id=? AND id=?", db.FormatISO(ctx.Now), p.ProjectID, sessionID); err != nil {
-		return nil, err
+	if sessionID != "" {
+		if _, err := s.pool.Exec("UPDATE session SET waiting_since=NULL,idle_waits=idle_waits+1,last_signal_at=? WHERE project_id=? AND id=?", db.FormatISO(ctx.Now), p.ProjectID, sessionID); err != nil {
+			return nil, err
+		}
+	} else {
+		if _, err := s.pool.Exec("UPDATE session SET waiting_since=NULL,idle_waits=idle_waits+1,last_signal_at=? WHERE project_id=? AND callsign=? AND status='active'", db.FormatISO(ctx.Now), p.ProjectID, p.Callsign); err != nil {
+			return nil, err
+		}
 	}
 	return map[string]any{"work": []map[string]any{}, "call_again": true, "waited_s": waitedS, "note": "일이 아직 없다 — hub_wait 를 다시 부른다 (release 를 받으면 턴을 끝낸다)"}, nil
 }
@@ -527,7 +552,11 @@ func (s *Store) WaitClear(ctx Ctx, sessionID string) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.pool.Exec("UPDATE session SET waiting_since=NULL WHERE project_id=? AND id=?", p.ProjectID, sessionID)
+	if sessionID != "" {
+		_, err = s.pool.Exec("UPDATE session SET waiting_since=NULL WHERE project_id=? AND id=?", p.ProjectID, sessionID)
+		return err
+	}
+	_, err = s.pool.Exec("UPDATE session SET waiting_since=NULL WHERE project_id=? AND callsign=? AND status='active'", p.ProjectID, p.Callsign)
 	return err
 }
 
@@ -544,19 +573,20 @@ func (s *Store) Report(ctx Ctx, sessionID, taskID, summary, verification, reques
 		return nil, err
 	}
 	return s.Idempotent(ctx, requestID, func(tx *sql.Tx) (map[string]any, error) {
-		if err := s.checkOwnSession(tx, p, sessionID); err != nil {
+		sid, err := s.resolveSessionID(tx, p, sessionID, false)
+		if err != nil {
 			return nil, err
 		}
 		var state string
-		err := tx.QueryRow("SELECT state FROM assignment WHERE project_id=? AND task_id=? AND session_id=?", p.ProjectID, taskID, sessionID).Scan(&state)
+		err = tx.QueryRow("SELECT state FROM assignment WHERE project_id=? AND task_id=? AND callsign=?", p.ProjectID, taskID, p.Callsign).Scan(&state)
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, &HubError{Status: 409, Code: "assignment_not_accepted", Message: "이 세션이 수락한 배정이 아니에요 — 먼저 hub_inbox_ack(accept)", Detail: map[string]any{"task_id": taskID}}
+			return nil, &HubError{Status: 409, Code: "assignment_not_accepted", Message: "이 콜사인이 수락한 배정이 아니에요 — 먼저 hub_inbox_ack(accept)", Detail: map[string]any{"task_id": taskID}}
 		}
 		if err != nil {
 			return nil, err
 		}
 		if state != "accepted" {
-			return nil, &HubError{Status: 409, Code: "assignment_not_accepted", Message: "이 세션이 수락한 배정이 아니에요 — 먼저 hub_inbox_ack(accept)", Detail: map[string]any{"task_id": taskID}}
+			return nil, &HubError{Status: 409, Code: "assignment_not_accepted", Message: "이 콜사인이 수락한 배정이 아니에요 — 먼저 hub_inbox_ack(accept)", Detail: map[string]any{"task_id": taskID}}
 		}
 		report := map[string]any{"summary": summary, "verification": verification}
 		reportJSON, err := json.Marshal(report)
@@ -570,18 +600,20 @@ func (s *Store) Report(ctx Ctx, sessionID, taskID, summary, verification, reques
 			return nil, err
 		}
 		toKind, toID := "callsign", ""
-		err = tx.QueryRow("SELECT session_id FROM orchestrator_lease WHERE project_id=? AND expires_at>?", p.ProjectID, db.FormatISO(ctx.Now)).Scan(&toID)
-		if err == nil {
-			toKind = "session"
-		} else if errors.Is(err, sql.ErrNoRows) {
+		err = tx.QueryRow("SELECT callsign FROM orchestrator_lease WHERE project_id=? AND expires_at>?", p.ProjectID, db.FormatISO(ctx.Now)).Scan(&toID)
+		if errors.Is(err, sql.ErrNoRows) {
 			if err := tx.QueryRow("SELECT owner_callsign FROM project WHERE id=?", p.ProjectID).Scan(&toID); err != nil {
 				return nil, err
 			}
-		} else {
+		} else if err != nil {
 			return nil, err
 		}
-		body := map[string]any{"task_id": taskID, "session": sessionID, "summary": summary, "verification": verification, "note": "done 은 hub_task_close 의 done 게이트가 판정한다 — 보고가 done 이 아니다"}
-		if _, err := s.EnqueueMessage(tx, ctx, p.ProjectID, toKind, toID, "report", body, p.Callsign, sessionID, false, taskID); err != nil {
+		var sessVal any
+		if sid != "" {
+			sessVal = sid
+		}
+		body := map[string]any{"task_id": taskID, "callsign": p.Callsign, "session": sessVal, "summary": summary, "verification": verification, "note": "done 은 hub_task_close 의 done 게이트가 판정한다 — 보고가 done 이 아니다"}
+		if _, err := s.EnqueueMessage(tx, ctx, p.ProjectID, toKind, toID, "report", body, p.Callsign, sid, false, taskID); err != nil {
 			return nil, err
 		}
 		return map[string]any{"task_id": taskID, "state": "reported"}, nil

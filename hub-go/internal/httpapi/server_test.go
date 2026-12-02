@@ -696,7 +696,7 @@ func TestHTTPUIOrchestrationRoutes(t *testing.T) {
 	}
 	sessionID2 := started2["session"].(map[string]any)["id"].(string)
 	base := "/api/projects/" + pid + "/orchestration"
-	for _, body := range []string{`{"action":"declare","session":"` + sessionID + `"}`, `{"action":"transfer","session":"` + sessionID2 + `"}`, `{"action":"release"}`, `{"action":"declare","session":"` + sessionID + `"}`} {
+	for _, body := range []string{`{"action":"declare","session":"` + sessionID2 + `"}`, `{"action":"transfer","callsign":"owner-human"}`, `{"action":"release"}`, `{"action":"declare","callsign":"owner-human"}`} {
 		res := doReq(t, srv, http.MethodPost, base+"/lease", token, []byte(body), map[string]string{"Content-Type": "application/json"})
 		if res.Code != http.StatusOK {
 			t.Fatalf("lease %s status=%d body=%s", body, res.Code, res.Body.String())
@@ -751,7 +751,7 @@ func TestHTTPUIOrchestrationRoutes(t *testing.T) {
 	if err := json.Unmarshal(view.Body.Bytes(), &snapshot); err != nil {
 		t.Fatal(err)
 	}
-	if snapshot["principal"].(map[string]any)["can_manage"] != true || snapshot["orchestrator"].(map[string]any)["session"] != sessionID {
+	if snapshot["principal"].(map[string]any)["can_manage"] != true || snapshot["orchestrator"].(map[string]any)["session"] != sessionID2 {
 		t.Fatalf("orchestration snapshot=%#v", snapshot)
 	}
 	if len(snapshot["hosts"].([]any)) != 1 || len(snapshot["requests"].([]any)) != 1 {

@@ -228,7 +228,7 @@ async function viewOrchestration(pid, focus) {
       }
       const sel = el("select", { "aria-label": "오케스트레이터 대상 세션" },
         activeSessions.length
-          ? activeSessions.map((s) => el("option", { value: s.id }, `${s.id} · ${s.callsign} (${s.harness}/${s.status})`))
+          ? activeSessions.map((s) => el("option", { value: s.id }, `${s.callsign} · ${s.id} (${s.harness}/${s.status})`))
           : el("option", { value: "" }, "활성 세션 없음"));
       controls.push(sel,
         el("button", {
@@ -307,7 +307,7 @@ async function viewOrchestration(pid, focus) {
     liveSessions.length ? el("div", { class: "table-wrap" }, el("table", { class: "stack" },
       el("thead", {}, el("tr", {}, ["콜사인 · 세션", "하네스", "상태", "전달", "열린 배정", "호스트", "마지막 신호"].map((h) => el("th", { scope: "col" }, h)))),
       el("tbody", {}, sessRows))) : el("p", { class: "muted" }, "지금 살아 있는 세션이 없어요."),
-    el("p", { class: "muted" }, "신호가 15분 끊기면 '신호 끊김', 24시간 끊기면 허브가 만료해 끝난 세션으로 옮겨요 — 맡던 배정은 오케스트레이터에게 돌아가요."),
+    el("p", { class: "muted" }, "신호가 15분 끊기면 '신호 끊김', 24시간 끊기면 허브가 만료해 끝난 세션으로 옮겨요 — 콜사인의 맡던 배정은 그대로 유지돼요."),
     endedSessions.length ? el("details", { class: "ended-sessions", "data-keep": "orch-ended" },
       el("summary", {}, `끝난 세션 ${endedSessions.length}`,
         el("span", { class: "muted" }, ` — 끝냄 ${endedSessions.filter((s) => s.end_reason !== "expired").length} · 신호 끊겨 만료 ${endedSessions.filter((s) => s.end_reason === "expired").length}`)),

@@ -35,11 +35,20 @@ func TestOrchestrationLeaseAssignmentAndRecall(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := Ctx{Now: now, Via: "test", Principal: p}
+	regWorker, err := s.RegisterCallsign(ctx, p.ProjectID, "worker-agent", "agent", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pw, err := s.Authenticate(regWorker["token"].(string), &now, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wctx := Ctx{Now: now, Via: "test", Principal: pw}
 	orch, err := s.RegisterSession(ctx, map[string]any{"harness": "codex", "kind": "worker", "delivery": []any{"wait"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	worker, err := s.RegisterSession(ctx, map[string]any{"harness": "codex", "harness_session_id": "worker-2", "kind": "worker", "delivery": []any{"piggyback"}})
+	worker, err := s.RegisterSession(wctx, map[string]any{"harness": "codex", "harness_session_id": "worker-2", "kind": "worker", "delivery": []any{"piggyback"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +71,7 @@ func TestOrchestrationLeaseAssignmentAndRecall(t *testing.T) {
 	}
 	assignment := assigned["assignment"].(map[string]any)
 	messageID := assignment["message_id"].(string)
-	accepted, err := s.InboxAck(ctx, worker["id"].(string), messageID, "accept", "", "ack-1")
+	accepted, err := s.InboxAck(wctx, worker["id"].(string), messageID, "accept", "", "ack-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +85,7 @@ func TestOrchestrationLeaseAssignmentAndRecall(t *testing.T) {
 	if err := s.DB().QueryRow("SELECT assignee FROM task WHERE project_id=? AND id=?", p.ProjectID, taskID).Scan(&assignee); err != nil {
 		t.Fatal(err)
 	}
-	if state != "accepted" || assignee != p.Callsign {
+	if state != "accepted" || assignee != pw.Callsign {
 		t.Fatalf("assignment=%s assignee=%s", state, assignee)
 	}
 	if _, err := s.OrchRecall(ctx, orch["id"].(string), taskID, "priority changed"); err != nil {
@@ -138,7 +147,7 @@ func TestOrchestrationApprovalAndSpawnLink(t *testing.T) {
 	if host != "H-test" {
 		t.Fatalf("spawned session host=%q", host)
 	}
-	stop, err := s.OrchRequestStop(ctx, orch["id"].(string), spawned["id"].(string), "finished")
+	stop, err := s.OrchRequestStop(ctx, "", spawned["id"].(string), "finished")
 	if err != nil {
 		t.Fatal(err)
 	}

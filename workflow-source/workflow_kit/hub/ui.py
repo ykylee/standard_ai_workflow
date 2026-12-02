@@ -692,9 +692,9 @@ def build_routes(store: Store, *, clock: Callable[[], datetime], web_token_name:
         ctx = Ctx(now=now, via="ui", principal=_own(p, pid))
         action = b.get("action")
         if action == "declare":
-            return orch.declare(ctx, {"session": b.get("session")})
+            return orch.declare(ctx, {k: b[k] for k in ("session", "callsign") if k in b})
         if action == "transfer":
-            return orch.transfer(ctx, {"session": b.get("session")})
+            return orch.transfer(ctx, {k: b[k] for k in ("session", "callsign") if k in b})
         if action == "release":
             orch._need_owner(ctx)
             return orch.release_lease(ctx, {})

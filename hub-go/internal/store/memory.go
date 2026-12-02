@@ -185,39 +185,18 @@ func (s *Store) SessionEnd(ctx Ctx, sessionID string, handoff map[string]any, ex
 		}
 		out["progress_written"] = len(progressItems)
 		out["next"] = "커밋 → push. 진입 파일의 허브 렌더 영역이 바뀌었으면 그 변경도 커밋한다 (D10)"
-		if sessionID == "" { // 세션을 등록하지 않은 클라이언트 — handoff · 진행만 쓴다
-			return out, nil
-		}
-		if _, err := tx.Exec("UPDATE session SET status='ended',ended_at=?,waiting_since=NULL,version=version+1 WHERE project_id=? AND id=?", db.FormatISO(ctx.Now), p.ProjectID, sessionID); err != nil {
-			return nil, err
-		}
-		if err := s.RecordEvent(tx, ctx, &p.ProjectID, "session", sessionID, "end", nil, nil, nil); err != nil {
-			return nil, err
-		}
-		rows, err := tx.Query("SELECT task_id FROM assignment WHERE project_id=? AND session_id=? AND state IN ('offered','accepted')", p.ProjectID, sessionID)
+		sid, err := s.resolveSessionID(tx, p, sessionID, false)
 		if err != nil {
 			return nil, err
 		}
-		tasks := []string{}
-		for rows.Next() {
-			var task string
-			if err := rows.Scan(&task); err != nil {
-				_ = rows.Close()
-				return nil, err
-			}
-			tasks = append(tasks, task)
+		if sid == "" {
+			return out, nil
 		}
-		if err := rows.Err(); err != nil {
-			_ = rows.Close()
+		if _, err := tx.Exec("UPDATE session SET status='ended',ended_at=?,waiting_since=NULL,version=version+1 WHERE project_id=? AND id=?", db.FormatISO(ctx.Now), p.ProjectID, sid); err != nil {
 			return nil, err
 		}
-		if err := rows.Close(); err != nil {
+		if err := s.RecordEvent(tx, ctx, &p.ProjectID, "session", sid, "end", nil, nil, nil); err != nil {
 			return nil, err
-		}
-		for _, task := range tasks {
-			if err := s.returnOfferedAssignment(tx, ctx, p.ProjectID, task, "session_ended"); err != nil {
-				return nil, err
-			}
 		}
 		return out, nil
 	})

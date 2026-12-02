@@ -64,14 +64,11 @@ func (s *Store) ConfirmationRequest(ctx Ctx, sessionID, title, question, details
 		return nil, err
 	}
 	return s.withWriteTx(func(tx *sql.Tx) (map[string]any, error) {
-		active, err := s.activeSession(tx, p.ProjectID, sessionID)
+		sid, err := s.resolveSessionID(tx, p, sessionID, false)
 		if err != nil {
 			return nil, err
 		}
-		if active["callsign"] != p.Callsign {
-			return nil, &HubError{Status: 403, Code: "session_not_yours", Message: "이 콜사인의 세션이 아니에요"}
-		}
-		id, params, err := s.createConfirmation(tx, ctx, p, title, question, details, action, sessionID)
+		id, params, err := s.createConfirmation(tx, ctx, p, title, question, details, action, sid)
 		if err != nil {
 			return nil, err
 		}

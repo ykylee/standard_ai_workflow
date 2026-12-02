@@ -306,7 +306,16 @@ func TestCallOrchestratorTools(t *testing.T) {
 	if err != nil || declared["orchestrator"] == nil {
 		t.Fatalf("declare=%#v err=%v", declared, err)
 	}
-	second, err := st.RegisterSession(ctx, map[string]any{"harness": "codex", "harness_session_id": "second-orch", "kind": "worker"})
+	reg2, err := st.RegisterCallsign(ctx, p.ProjectID, "worker-agent", "agent", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pw, err := st.Authenticate(reg2["token"].(string), &now, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wctx := store.Ctx{Now: now, Via: "test", Principal: pw}
+	second, err := st.RegisterSession(wctx, map[string]any{"harness": "codex", "harness_session_id": "second-orch", "kind": "worker"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,7 +334,7 @@ func TestCallOrchestratorTools(t *testing.T) {
 	if err != nil || resumed["halted"] != false {
 		t.Fatalf("resume=%#v err=%v", resumed, err)
 	}
-	worker, err := st.RegisterSession(ctx, map[string]any{"harness": "codex", "harness_session_id": "worker", "kind": "worker", "delivery": []any{"wait"}})
+	worker, err := st.RegisterSession(wctx, map[string]any{"harness": "codex", "harness_session_id": "worker", "kind": "worker", "delivery": []any{"wait"}})
 	if err != nil {
 		t.Fatal(err)
 	}

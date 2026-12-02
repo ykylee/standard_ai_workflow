@@ -92,6 +92,20 @@ class Orchestration:
             raise HubError(410, "session_ended", "끝난 세션이에요 — 세션 시작으로 새 세션을 열어요", {"session": session_id})
         return row
 
+    @staticmethod
+    def _resolve_session(conn: sqlite3.Connection, p: Principal, session_id: Any = None, *,
+                         required: bool = False) -> sqlite3.Row | None:
+        if session_id is not None:
+            return Orchestration._session_row(conn, p, session_id)
+        row: sqlite3.Row | None = conn.execute(
+            "SELECT * FROM session WHERE project_id = ? AND callsign = ? AND status = 'active' "
+            "ORDER BY last_signal_at DESC, rowid DESC LIMIT 1",
+            (p.project_id, p.callsign),
+        ).fetchone()
+        if row is None and required:
+            raise HubError(409, "no_active_session", "열린 세션이 없어요 — hub_session_start 로 세션을 열어요")
+        return row
+
     # --- 세션 (스펙 §4 · §7.1) ----------------------------------------------------
 
     def session_kind(self, ctx: Ctx, session_id: Any) -> str:
@@ -151,11 +165,41 @@ class Orchestration:
             else:
                 sid, resumed = _new_id("S", ctx.now, 4), False
                 allow_wait = 1 if kind == "worker" else 0  # Q1 — 사람이 보는 세션은 기본 꺼짐
+                # 같은 콜사인의 기존 활성 세션은 자동 승계해 고아 세션을 남기지 않는다.
+                old_rows = conn.execute(
+                    "SELECT id FROM session WHERE project_id = ? AND callsign = ? AND status = 'active'",
+                    (p.project_id, p.callsign),
+                ).fetchall()
                 conn.execute(
                     "INSERT INTO session (project_id, id, callsign, harness, harness_session_id, kind, allow_wait, "
                     "delivery_json, guide_version, last_signal_at, started_at, review_ideas) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (p.project_id, sid, p.callsign, harness, hsid, kind, allow_wait, _json(delivery),
                      str(spec.get("guide_version") or ""), now, now, int(review)))
+                if old_rows:
+                    conn.execute(
+                        "UPDATE session SET status = 'ended', ended_at = ?, waiting_since = NULL, version = version + 1 "
+                        "WHERE project_id = ? AND callsign = ? AND status = 'active' AND id != ?",
+                        (now, p.project_id, p.callsign, sid),
+                    )
+                    conn.execute(
+                        "UPDATE orchestrator_lease SET session_id = ?, version = version + 1 "
+                        "WHERE project_id = ? AND callsign = ?",
+                        (sid, p.project_id, p.callsign),
+                    )
+                    conn.execute(
+                        "UPDATE assignment SET session_id = ?, version = version + 1 "
+                        "WHERE project_id = ? AND callsign = ? AND state IN ('offered', 'accepted')",
+                        (sid, p.project_id, p.callsign),
+                    )
+                    for old_r in old_rows:
+                        conn.execute(
+                            "UPDATE inbox_message SET to_kind = 'callsign', to_id = ?, version = version + 1 "
+                            "WHERE project_id = ? AND to_kind = 'session' AND to_id = ? "
+                            "AND state IN ('queued', 'delivered', 'unacknowledged')",
+                            (p.callsign, p.project_id, old_r["id"]),
+                        )
+                        self.store._event(conn, ctx, p.project_id, "session", old_r["id"], "end", None,
+                                          {"superseded_by": sid})
             self.store._event(conn, ctx, p.project_id, "session", sid, "resume" if resumed else "start", None,
                               {"harness": harness, "kind": kind, "delivery": delivery})
             if spec.get("spawn_request") and not resumed:
@@ -169,16 +213,17 @@ class Orchestration:
         out["resumed"] = resumed
         return out
 
-    def signal(self, ctx: Ctx, session_id: Any) -> None:
-        """도구 호출에 실린 ``session`` — 그 세션의 신호 시각을 갱신한다 (스펙 §4-2). 대기 아닌 호출은 일하는 중이다."""
+    def signal(self, ctx: Ctx, session_id: Any = None) -> None:
+        """도구 호출 신호 — 콜사인(또는 명시된 세션)의 신호 시각과 오케스트레이터 lease 를 갱신한다."""
         p = self._callsign(ctx)
         with self.store.write() as conn:
-            self._session_row(conn, p, session_id)
-            conn.execute("UPDATE session SET last_signal_at = ?, idle_waits = 0 WHERE project_id = ? AND id = ?",
-                         (_iso(ctx.now), p.project_id, session_id))
-            # 오케스트레이터 세션의 모든 호출이 lease 를 늘린다 — 따로 갱신 도구가 없다 (스펙 §7.2)
-            conn.execute("UPDATE orchestrator_lease SET expires_at = ? WHERE project_id = ? AND session_id = ? "
-                         "AND expires_at > ?", (_iso(ctx.now + LEASE_TTL), p.project_id, session_id, _iso(ctx.now)))
+            row = self._resolve_session(conn, p, session_id, required=False)
+            if row is not None:
+                conn.execute("UPDATE session SET last_signal_at = ?, idle_waits = 0 WHERE project_id = ? AND id = ?",
+                             (_iso(ctx.now), p.project_id, row["id"]))
+            # 오케스트레이터 콜사인의 모든 호출이 lease 를 늘린다 — 따로 갱신 도구가 없다 (스펙 §7.2)
+            conn.execute("UPDATE orchestrator_lease SET expires_at = ? WHERE project_id = ? AND callsign = ? "
+                         "AND expires_at > ?", (_iso(ctx.now + LEASE_TTL), p.project_id, p.callsign, _iso(ctx.now)))
 
     def _session_view(self, conn: sqlite3.Connection, ctx: Ctx, row: sqlite3.Row) -> dict[str, Any]:
         open_n = conn.execute(
@@ -224,7 +269,9 @@ class Orchestration:
             raise forbidden("대기 도구 켜기는 승인된 human 콜사인만 — 일하는 세션은 kind=worker 로 시작해요")
         scan_secrets(values)
         with self.store.write() as conn:
-            row = self._session_row(conn, p, a["session"])
+            row = self._resolve_session(conn, p, a.get("session"), required=True)
+            assert row is not None
+            sid = row["id"]
             before = {k: row[k] for k in ("kind", "allow_wait", "delivery_json", "harness_session_id")}
             sets = {"kind": values.get("kind", row["kind"]),
                     "allow_wait": int(values.get("allow_wait", bool(row["allow_wait"]))),
@@ -233,10 +280,10 @@ class Orchestration:
             conn.execute("UPDATE session SET kind = ?, allow_wait = ?, delivery_json = ?, harness_session_id = ?, "
                          "last_signal_at = ?, version = version + 1 WHERE project_id = ? AND id = ?",
                          (sets["kind"], sets["allow_wait"], sets["delivery_json"], sets["harness_session_id"],
-                          _iso(ctx.now), p.project_id, a["session"]))
-            self.store._event(conn, ctx, p.project_id, "session", a["session"], "update", before, sets)
+                          _iso(ctx.now), p.project_id, sid))
+            self.store._event(conn, ctx, p.project_id, "session", sid, "update", before, sets)
             return {"session": self._session_view(conn, ctx, conn.execute(
-                "SELECT * FROM session WHERE project_id = ? AND id = ?", (p.project_id, a["session"])).fetchone())}
+                "SELECT * FROM session WHERE project_id = ? AND id = ?", (p.project_id, sid)).fetchone())}
 
     def session_list(self, ctx: Ctx, a: dict[str, Any]) -> dict[str, Any]:
         p = self.store._need_reader(ctx)
@@ -297,9 +344,6 @@ class Orchestration:
                          "WHERE project_id = ? AND id = ?", (_iso(ctx.now), project_id, r["id"]))
             self.store._event(conn, ctx, project_id, "session", r["id"], "expire", {"last_signal_at": r["last_signal_at"]},
                               {"status": "ended", "reason": "no_signal_24h"}, callsign="hub")
-            for a in conn.execute("SELECT task_id FROM assignment WHERE project_id = ? AND session_id = ? "
-                                  "AND state IN ('offered', 'accepted')", (project_id, r["id"])).fetchall():
-                self._return(conn, ctx, project_id, a["task_id"], "session_expired")
 
     def _expire(self, conn: sqlite3.Connection, ctx: Ctx, project_id: str) -> None:
         """처음 실린 지 10분 넘게 ack 가 없는 메시지 → ``unacknowledged`` (요구 R18.8, 게으른 판정 DO7)."""
@@ -378,24 +422,31 @@ class Orchestration:
         target = ACK_DECISIONS[decision]
 
         def do(conn: sqlite3.Connection) -> dict[str, Any]:
-            self._session_row(conn, p, a["session"])
+            row = self._resolve_session(conn, p, a.get("session"), required=False)
+            sid = row["id"] if row is not None else ""
+            ack_by = sid or str(p.callsign)
             m = conn.execute("SELECT * FROM inbox_message WHERE project_id = ? AND id = ?",
                              (p.project_id, a["message_id"])).fetchone()
             if m is None:
                 raise not_found(f"메시지가 없어요: {a['message_id']}")
-            mine = (m["to_kind"] == "session" and m["to_id"] == a["session"]) or \
+            mine = (m["to_kind"] == "session" and sid and m["to_id"] == sid) or \
                    (m["to_kind"] == "callsign" and m["to_id"] == p.callsign)
             tidy = m["state"] == "unacknowledged" and decision == "seen"
-            if not mine and tidy and m["to_kind"] == "session":  # 받은 세션이 끝났으면 같은 콜사인의 다른 세션이 정리한다
-                mine = conn.execute("SELECT 1 FROM session WHERE project_id = ? AND id = ? AND callsign = ? AND status = 'ended'",
-                                    (p.project_id, m["to_id"], p.callsign)).fetchone() is not None
+            if not mine and m["to_kind"] == "session":
+                # 같은 콜사인의 세션 앞 메시지는 콜사인 단위로 이어서 처리한다 (단, active 다른 세션이면 tidy 제외)
+                if tidy:
+                    mine = conn.execute("SELECT 1 FROM session WHERE project_id = ? AND id = ? AND callsign = ? AND status = 'ended'",
+                                        (p.project_id, m["to_id"], p.callsign)).fetchone() is not None
+                elif not a.get("session"):
+                    mine = conn.execute("SELECT 1 FROM session WHERE project_id = ? AND id = ? AND callsign = ?",
+                                        (p.project_id, m["to_id"], p.callsign)).fetchone() is not None
             if not mine:
                 raise HubError(403, "message_not_yours", "이 세션 · 콜사인 앞 메시지가 아니에요")
             message_body = json.loads(m["body_json"])
             if m["kind"] == "approval" and isinstance(message_body, dict) and message_body.get("request_type") == "agent_confirmation":
                 raise HubError(403, "human_decision_required", "사람이 웹 허브의 확인 요청 메뉴에서 결정해야 해요")
             if m["state"] in ("acked", "declined"):
-                if m["state"] == target and m["ack_by_session"] == a["session"]:
+                if m["state"] == target and m["ack_by_session"] in (ack_by, sid, p.callsign):
                     return {"message_id": m["id"], "state": m["state"], "unchanged": True}  # 멱등 (DO13)
                 raise HubError(409, "already_acked", "이미 확인한 메시지예요",
                                {"state": m["state"], "by_session": m["ack_by_session"]})
@@ -403,12 +454,13 @@ class Orchestration:
                 raise HubError(409, "ack_too_late", "확인 상한(10분)이 지난 메시지예요 — 수락 · 거절은 못 하고 decision=seen 으로 정리만 해요",
                                {"state": m["state"]})
             if m["kind"] == "assignment" and decision in ("accept", "decline"):
-                self._ack_assignment(conn, ctx, p, m, a["session"], decision, reason)
+                self._ack_assignment(conn, ctx, p, m, sid, decision, reason)
             conn.execute("UPDATE inbox_message SET state = ?, acked_at = ?, ack_by_session = ?, ack_reason = ?, "
                          "version = version + 1 WHERE project_id = ? AND id = ?",
-                         (target, _iso(ctx.now), a["session"], reason, p.project_id, m["id"]))
-            conn.execute("UPDATE session SET last_signal_at = ?, idle_waits = 0 WHERE project_id = ? AND id = ?",
-                         (_iso(ctx.now), p.project_id, a["session"]))
+                         (target, _iso(ctx.now), ack_by, reason, p.project_id, m["id"]))
+            if sid:
+                conn.execute("UPDATE session SET last_signal_at = ?, idle_waits = 0 WHERE project_id = ? AND id = ?",
+                             (_iso(ctx.now), p.project_id, sid))
             self.store._event(conn, ctx, p.project_id, "inbox_message", m["id"], f"ack:{decision}",
                               {"state": m["state"]}, {"state": target, "reason": reason})
             return {"message_id": m["id"], "state": target}
@@ -455,21 +507,23 @@ class Orchestration:
 
     # --- 대기 (스펙 §6.2) ------------------------------------------------------------
 
-    def wait_poll(self, ctx: Ctx, session_id: Any, *, first: bool) -> dict[str, Any] | None:
+    def wait_poll(self, ctx: Ctx, session_id: Any = None, *, first: bool) -> dict[str, Any] | None:
         """대기 한 번 들여다보기 — 일이 있으면 응답 꼴, 없으면 None (대기 상태 표시). 막지 않는다."""
         p = self._callsign(ctx)
         with self.store.write() as conn:
-            row = self._session_row(conn, p, session_id)
+            row = self._resolve_session(conn, p, session_id, required=True)
+            assert row is not None
+            sid = row["id"]
             if not row["allow_wait"]:
                 raise HubError(409, "wait_disabled",
                                "이 세션은 대기 도구가 꺼져 있어요 — 사람이 보는 세션은 편승(M1)만 써요 (Q1). "
-                               "일하는 세션은 kind=worker 로 시작해요", {"session": session_id})
+                               "일하는 세션은 kind=worker 로 시작해요", {"session": sid})
             if first and row["idle_waits"] >= WAIT_BUDGET:
                 raise HubError(409, "wait_budget", f"일 없이 {WAIT_BUDGET}번 연속 기다렸어요 — 턴을 끝내요",
-                               {"session": session_id, "idle_waits": row["idle_waits"]})
+                               {"session": sid, "idle_waits": row["idle_waits"]})
             conn.execute("UPDATE session SET waiting_since = COALESCE(waiting_since, ?), last_signal_at = ? "
-                         "WHERE project_id = ? AND id = ?", (_iso(ctx.now), _iso(ctx.now), p.project_id, session_id))
-        msgs, remaining = self.take(ctx, session_id, "wait")
+                         "WHERE project_id = ? AND id = ?", (_iso(ctx.now), _iso(ctx.now), p.project_id, sid))
+        msgs, remaining = self.take(ctx, sid, "wait")
         if not msgs and row["review_ideas"]:
             # 검토 전용 세션 (I3) — 배정이 없을 때 검토 대기 아이디어 하나를 일감으로 준다. 집기(claim)는 세션이 한다.
             msgs = Ideas(self.store).review_work(ctx)
@@ -477,24 +531,30 @@ class Orchestration:
             return None
         with self.store.write() as conn:
             conn.execute("UPDATE session SET waiting_since = NULL, idle_waits = 0 WHERE project_id = ? AND id = ?",
-                         (p.project_id, session_id))
+                         (p.project_id, sid))
         return {"work": msgs, "remaining": remaining, "call_again": False}
 
-    def wait_timeout(self, ctx: Ctx, session_id: str, waited_s: int) -> dict[str, Any]:
+    def wait_timeout(self, ctx: Ctx, session_id: str | None, waited_s: int) -> dict[str, Any]:
         """대기 상한에 닿음 — 빈 응답 + 다시 부르라 (스펙 §6.2)."""
         p = self._callsign(ctx)
         with self.store.write() as conn:
-            conn.execute("UPDATE session SET waiting_since = NULL, idle_waits = idle_waits + 1, last_signal_at = ? "
-                         "WHERE project_id = ? AND id = ?", (_iso(ctx.now), p.project_id, session_id))
+            row = self._resolve_session(conn, p, session_id, required=False)
+            if row is not None:
+                conn.execute("UPDATE session SET waiting_since = NULL, idle_waits = idle_waits + 1, last_signal_at = ? "
+                             "WHERE project_id = ? AND id = ?", (_iso(ctx.now), p.project_id, row["id"]))
         return {"work": [], "call_again": True, "waited_s": waited_s,
                 "note": "일이 아직 없다 — hub_wait 를 다시 부른다 (release 를 받으면 턴을 끝낸다)"}
 
-    def wait_clear(self, ctx: Ctx, session_id: str) -> None:
+    def wait_clear(self, ctx: Ctx, session_id: str | None) -> None:
         """끊긴 대기 — '대기 중' 표시만 지운다 (세는 것 없음)."""
         p = self._callsign(ctx)
         with self.store.write() as conn:
-            conn.execute("UPDATE session SET waiting_since = NULL WHERE project_id = ? AND id = ?",
-                         (p.project_id, session_id))
+            if session_id:
+                conn.execute("UPDATE session SET waiting_since = NULL WHERE project_id = ? AND id = ?",
+                             (p.project_id, session_id))
+            else:
+                conn.execute("UPDATE session SET waiting_since = NULL WHERE project_id = ? AND callsign = ? AND status = 'active'",
+                             (p.project_id, p.callsign))
 
     # --- 오케스트레이터 lease (스펙 §5 · §7.2 · §7.4, M-045) ---------------------------
 
@@ -521,10 +581,10 @@ class Orchestration:
         return None
 
     def _to_orchestrator(self, conn: sqlite3.Connection, ctx: Ctx, project_id: str) -> tuple[str, str]:
-        """오케스트레이터 앞 주소 — lease 가 없으면 owner 콜사인 (알림이 갈 곳이 늘 있다)."""
+        """오케스트레이터 앞 주소 — lease 가 있으면 그 콜사인, 없으면 owner 콜사인 (알림이 갈 곳이 늘 있다)."""
         lease = self._lease(conn, ctx, project_id)
         if lease is not None:
-            return "session", str(lease["session_id"])
+            return "callsign", str(lease["callsign"])
         owner = conn.execute("SELECT owner_callsign FROM project WHERE id = ?", (project_id,)).fetchone()
         return "callsign", str(owner["owner_callsign"])
 
@@ -546,44 +606,63 @@ class Orchestration:
             raise HubError(410, "session_ended", "끝난 세션이에요", {"session": session_id})
         return row
 
+    def _target_callsign_and_session(self, conn: sqlite3.Connection, pid: str, a: dict[str, Any]) -> tuple[str, str]:
+        """``session`` 또는 ``callsign`` 으로 오케스트레이터 대상을 찾는다 (콜사인 직접 지정 지원)."""
+        if a.get("session"):
+            target = self._active_session(conn, pid, a["session"])
+            return str(target["callsign"]), str(target["id"])
+        cs = a.get("callsign")
+        if not isinstance(cs, str) or not cs.strip():
+            raise invalid_field("session", "대상 콜사인(callsign) 또는 세션 ID(session)가 필요해요")
+        if conn.execute("SELECT 1 FROM callsign WHERE project_id = ? AND id = ? AND revoked_at IS NULL",
+                        (pid, cs)).fetchone() is None:
+            raise not_found(f"콜사인이 없어요: {cs}")
+        row = conn.execute(
+            "SELECT id FROM session WHERE project_id = ? AND callsign = ? AND status = 'active' "
+            "ORDER BY last_signal_at DESC, rowid DESC LIMIT 1",
+            (pid, cs),
+        ).fetchone()
+        return cs, str(row["id"]) if row is not None else ""
+
     def declare(self, ctx: Ctx, a: dict[str, Any]) -> dict[str, Any]:
         p = self._need_owner(ctx)
         pid = str(p.project_id)
         with self.store.write() as conn:
-            target = self._active_session(conn, pid, a["session"])
+            target_cs, target_sid = self._target_callsign_and_session(conn, pid, a)
             if self._lease(conn, ctx, pid) is not None:
                 raise HubError(409, "orchestrator_exists", "오케스트레이터가 이미 있어요 — 바꾸려면 hub_orch_transfer")
             conn.execute("INSERT INTO orchestrator_lease (project_id, session_id, callsign, declared_by, declared_at, "
                          "expires_at) VALUES (?, ?, ?, ?, ?, ?)",
-                         (pid, target["id"], target["callsign"], p.callsign, _iso(ctx.now), _iso(ctx.now + LEASE_TTL)))
-            self.store._event(conn, ctx, pid, "orchestrator_lease", target["id"], "declare", None,
-                              {"session": target["id"], "callsign": target["callsign"]})
-            self.enqueue(conn, ctx, pid, to_kind="session", to_id=target["id"], kind="note",
+                         (pid, target_sid, target_cs, p.callsign, _iso(ctx.now), _iso(ctx.now + LEASE_TTL)))
+            self.store._event(conn, ctx, pid, "orchestrator_lease", target_sid or target_cs, "declare", None,
+                              {"session": target_sid or None, "callsign": target_cs})
+            self.enqueue(conn, ctx, pid, to_kind="callsign", to_id=target_cs, kind="note",
                          body={"event": "orchestrator_declared",
-                               "text": "이 세션이 프로젝트 오케스트레이터로 지정됐다 — hub_session_list 로 세션을 보고 hub_orch_assign 으로 배정한다"},
+                               "text": "이 콜사인이 프로젝트 오케스트레이터로 지정됐다 — hub_session_list 로 상태를 보고 hub_orch_assign 으로 배정한다"},
                          from_callsign=str(p.callsign))
-            return {"orchestrator": {"session": target["id"], "callsign": target["callsign"],
+            return {"orchestrator": {"session": target_sid or None, "callsign": target_cs,
                                      "expires_at": _iso(ctx.now + LEASE_TTL)}}
 
     def transfer(self, ctx: Ctx, a: dict[str, Any]) -> dict[str, Any]:
         p = self._need_owner(ctx)
         pid = str(p.project_id)
         with self.store.write() as conn:
-            target = self._active_session(conn, pid, a["session"])
+            target_cs, target_sid = self._target_callsign_and_session(conn, pid, a)
             lease = self._lease(conn, ctx, pid)
             if lease is None:
                 raise HubError(409, "no_orchestrator", "지금 오케스트레이터가 없어요 — hub_orch_declare 로 지정해요")
             conn.execute("UPDATE orchestrator_lease SET session_id = ?, callsign = ?, expires_at = ?, version = version + 1 "
-                         "WHERE project_id = ?", (target["id"], target["callsign"], _iso(ctx.now + LEASE_TTL), pid))
-            self.store._event(conn, ctx, pid, "orchestrator_lease", target["id"], "transfer",
-                              {"session": lease["session_id"]}, {"session": target["id"]})
+                         "WHERE project_id = ?", (target_sid, target_cs, _iso(ctx.now + LEASE_TTL), pid))
+            self.store._event(conn, ctx, pid, "orchestrator_lease", target_sid or target_cs, "transfer",
+                              {"session": lease["session_id"], "callsign": lease["callsign"]},
+                              {"session": target_sid or None, "callsign": target_cs})
             open_n = conn.execute("SELECT COUNT(*) FROM assignment WHERE project_id = ? AND state IN ('offered', 'accepted')",
                                   (pid,)).fetchone()[0]
-            for to, text in ((target["id"], f"오케스트레이터를 넘겨받았다 — 열린 배정 {open_n}건"),
-                             (lease["session_id"], "오케스트레이터가 다른 세션으로 넘어갔다 — 배정 · 메시지를 더 보내지 않는다")):
-                self.enqueue(conn, ctx, pid, to_kind="session", to_id=str(to), kind="note",
+            for to_cs, text in ((target_cs, f"오케스트레이터를 넘겨받았다 — 열린 배정 {open_n}건"),
+                                (str(lease["callsign"]), "오케스트레이터가 다른 콜사인으로 넘어갔다 — 배정 · 메시지를 더 보내지 않는다")):
+                self.enqueue(conn, ctx, pid, to_kind="callsign", to_id=to_cs, kind="note",
                              body={"event": "orchestrator_transfer", "text": text}, from_callsign=str(p.callsign))
-            return {"orchestrator": {"session": target["id"], "callsign": target["callsign"]}, "open_assignments": open_n}
+            return {"orchestrator": {"session": target_sid or None, "callsign": target_cs}, "open_assignments": open_n}
 
     def release_lease(self, ctx: Ctx, a: dict[str, Any]) -> dict[str, Any]:
         p = self._callsign(ctx)
@@ -593,11 +672,11 @@ class Orchestration:
             if lease is None:
                 return {"released": False, "note": "오케스트레이터가 없다"}
             is_owner = p.role == "owner" and p.callsign_kind == "human" and p.human_approved
-            if not is_owner and a.get("session") != lease["session_id"]:
-                raise forbidden("owner 나 오케스트레이터 세션 자신만 lease 를 풀어요")
+            if not is_owner and lease["callsign"] != p.callsign:
+                raise forbidden("owner 나 오케스트레이터 콜사인 자신만 lease 를 풀어요")
             conn.execute("DELETE FROM orchestrator_lease WHERE project_id = ?", (pid,))
-            self.store._event(conn, ctx, pid, "orchestrator_lease", lease["session_id"], "release",
-                              {"session": lease["session_id"]}, None)
+            self.store._event(conn, ctx, pid, "orchestrator_lease", lease["session_id"] or lease["callsign"], "release",
+                              {"session": lease["session_id"], "callsign": lease["callsign"]}, None)
             return {"released": True}
 
     def halt(self, ctx: Ctx, a: dict[str, Any]) -> dict[str, Any]:
@@ -621,12 +700,13 @@ class Orchestration:
                     woke.append(r["id"])
             return {"halted": on, "released_waiting": woke}
 
-    def _need_orch(self, conn: sqlite3.Connection, ctx: Ctx, session_id: Any) -> tuple[Principal, sqlite3.Row]:
+    def _need_orch(self, conn: sqlite3.Connection, ctx: Ctx, session_id: Any = None) -> tuple[Principal, sqlite3.Row]:
         p = self._callsign(ctx)
+        if session_id is not None:
+            self._session_row(conn, p, session_id)
         lease = self._lease(conn, ctx, str(p.project_id))
-        if lease is None or not isinstance(session_id, str) or lease["session_id"] != session_id \
-                or lease["callsign"] != p.callsign:
-            raise HubError(403, "not_orchestrator", "지정된 오케스트레이터 세션만 — session 인자에 그 세션 ID 를 실어요")
+        if lease is None or lease["callsign"] != p.callsign:
+            raise HubError(403, "not_orchestrator", "지정된 오케스트레이터 콜사인만 할 수 있어요")
         return p, lease
 
     # --- 배정 · 회수 · 메시지 · 보고 (스펙 §8, 요구 R20) ---------------------------------
@@ -651,13 +731,15 @@ class Orchestration:
         pid = str(p.project_id)
         a = conn.execute("SELECT * FROM assignment WHERE project_id = ? AND message_id = ? AND state = 'offered'",
                          (pid, m["id"])).fetchone()
-        if a is None or a["session_id"] != session_id:
-            raise HubError(409, "assignment_not_open", "이 세션 앞의 열린 배정이 아니에요 (회수 · 되돌림 · 다른 세션)",
+        if a is None or a["callsign"] != p.callsign:
+            raise HubError(409, "assignment_not_open", "이 콜사인 앞의 열린 배정이 아니에요 (회수 · 되돌림 · 다른 콜사인)",
                            {"message_id": m["id"]})
         if decision == "accept":
             self.store.versioned_update_in(conn, ctx, p, a["task_id"], None, "claim", self.store.claim_mutate)
-            conn.execute("UPDATE assignment SET state = 'accepted', accepted_at = ?, version = version + 1 "
-                         "WHERE project_id = ? AND task_id = ? AND state = 'offered'", (_iso(ctx.now), pid, a["task_id"]))
+            conn.execute("UPDATE assignment SET state = 'accepted', session_id = COALESCE(NULLIF(?, ''), session_id), "
+                         "accepted_at = ?, version = version + 1 "
+                         "WHERE project_id = ? AND task_id = ? AND state = 'offered'",
+                         (session_id, _iso(ctx.now), pid, a["task_id"]))
             self.store._event(conn, ctx, pid, "assignment", a["task_id"], "accept", {"state": "offered"},
                               {"state": "accepted"})
         elif decision == "decline":
@@ -675,15 +757,33 @@ class Orchestration:
             task = self.store._get_task(conn, pid, a["task_id"])
             if task["status"] == "done":
                 raise HubError(409, "task_done", "닫힌 task 는 배정할 수 없어요")
-            target = self._active_session(conn, pid, a["to_session"])
-            if target["id"] == lease["session_id"]:
+            if a.get("to_session"):
+                target = self._active_session(conn, pid, a["to_session"])
+                target_cs = str(target["callsign"])
+                target_sid = str(target["id"])
+                if not json.loads(target["delivery_json"]):
+                    raise HubError(409, "no_delivery_path", "그 세션에 전달 경로가 없어요", {"session": target_sid})
+            elif a.get("to_callsign"):
+                target_cs = str(a["to_callsign"])
+                if conn.execute("SELECT 1 FROM callsign WHERE project_id = ? AND id = ? AND revoked_at IS NULL",
+                                (pid, target_cs)).fetchone() is None:
+                    raise not_found(f"콜사인이 없어요: {target_cs}")
+                srow = conn.execute(
+                    "SELECT id, delivery_json FROM session WHERE project_id = ? AND callsign = ? AND status = 'active' "
+                    "ORDER BY last_signal_at DESC, rowid DESC LIMIT 1",
+                    (pid, target_cs),
+                ).fetchone()
+                if srow is not None and not json.loads(srow["delivery_json"]):
+                    raise HubError(409, "no_delivery_path", "그 세션에 전달 경로가 없어요", {"session": srow["id"]})
+                target_sid = str(srow["id"]) if srow is not None else ""
+            else:
+                raise invalid_field("to_callsign", "대상 콜사인(to_callsign) 또는 세션 ID(to_session)가 필요해요")
+            if target_cs == lease["callsign"]:
                 raise HubError(409, "self_assignment", "오케스트레이터는 자기에게 배정하지 않아요 — 직접 hub_task_claim (Q3)")
-            if not json.loads(target["delivery_json"]):
-                raise HubError(409, "no_delivery_path", "그 세션에 전달 경로가 없어요", {"session": target["id"]})
-            if task["assignee"] and task["assignee"] != target["callsign"]:
-                raise HubError(409, "already_claimed", f"{task['assignee']} 가 맡고 있어요 — 그 콜사인의 세션에만 배정해요",
+            if task["assignee"] and task["assignee"] != target_cs:
+                raise HubError(409, "already_claimed", f"{task['assignee']} 가 맡고 있어요 — 그 콜사인에만 배정해요",
                                {"assignee": task["assignee"]})
-            mid = self.enqueue(conn, ctx, pid, to_kind="session", to_id=target["id"], kind="assignment",
+            mid = self.enqueue(conn, ctx, pid, to_kind="callsign", to_id=target_cs, kind="assignment",
                                ref_task=task["id"], from_callsign=str(p.callsign), from_session=lease["session_id"],
                                from_orchestrator=True,
                                body={"task_id": task["id"], "title": task["title"], "note": note,
@@ -691,13 +791,14 @@ class Orchestration:
             try:
                 conn.execute("INSERT INTO assignment (project_id, task_id, session_id, callsign, message_id, state, "
                              "offered_at) VALUES (?, ?, ?, ?, ?, 'offered', ?)",
-                             (pid, task["id"], target["id"], target["callsign"], mid, _iso(ctx.now)))
+                             (pid, task["id"], target_sid, target_cs, mid, _iso(ctx.now)))
             except sqlite3.IntegrityError as exc:
                 raise HubError(409, "assignment_taken", "이 task 에는 열린 배정이 있어요 — 회수(hub_orch_recall) 뒤 다시",
                                {"task_id": task["id"]}) from exc
             self.store._event(conn, ctx, pid, "assignment", task["id"], "offer", None,
-                              {"session": target["id"], "message_id": mid})
-            return {"assignment": {"task_id": task["id"], "session": target["id"], "state": "offered", "message_id": mid}}
+                              {"callsign": target_cs, "session": target_sid or None, "message_id": mid})
+            return {"assignment": {"task_id": task["id"], "callsign": target_cs,
+                                   "session": target_sid or None, "state": "offered", "message_id": mid}}
 
         return self.store.idempotent(ctx, a.get("request_id"), do)
 
@@ -710,7 +811,7 @@ class Orchestration:
             if row is None:
                 raise HubError(409, "assignment_not_open", "열린 배정이 없어요", {"task_id": a["task_id"]})
             self._return(conn, ctx, pid, a["task_id"], f"recall: {a.get('reason') or ''}"[:300])
-            self.enqueue(conn, ctx, pid, to_kind="session", to_id=row["session_id"], kind="release", ref_task=a["task_id"],
+            self.enqueue(conn, ctx, pid, to_kind="callsign", to_id=row["callsign"], kind="release", ref_task=a["task_id"],
                          body={"event": "assignment_recalled", "task_id": a["task_id"], "reason": a.get("reason") or "",
                                "text": "배정이 회수됐다 — 이 task 의 일을 멈춘다 (맡은 것은 hub_task_release 로 놓는다)"},
                          from_callsign=str(p.callsign), from_orchestrator=True)
@@ -750,11 +851,12 @@ class Orchestration:
 
         def do(conn: sqlite3.Connection) -> dict[str, Any]:
             pid = str(p.project_id)
-            self._session_row(conn, p, a["session"])
-            row = conn.execute("SELECT * FROM assignment WHERE project_id = ? AND task_id = ? AND session_id = ? "
-                               "AND state = 'accepted'", (pid, a["task_id"], a["session"])).fetchone()
+            srow = self._resolve_session(conn, p, a.get("session"), required=False)
+            sid = str(srow["id"]) if srow is not None else ""
+            row = conn.execute("SELECT * FROM assignment WHERE project_id = ? AND task_id = ? AND callsign = ? "
+                               "AND state = 'accepted'", (pid, a["task_id"], p.callsign)).fetchone()
             if row is None:
-                raise HubError(409, "assignment_not_accepted", "이 세션이 수락한 배정이 아니에요 — 먼저 hub_inbox_ack(accept)",
+                raise HubError(409, "assignment_not_accepted", "이 콜사인이 수락한 배정이 아니에요 — 먼저 hub_inbox_ack(accept)",
                                {"task_id": a["task_id"]})
             report = {"summary": summary, "verification": a.get("verification") or ""}
             conn.execute("UPDATE assignment SET state = 'reported', reported_at = ?, report_json = ?, version = version + 1 "
@@ -764,22 +866,22 @@ class Orchestration:
                               {"state": "reported"})
             kind, to = self._to_orchestrator(conn, ctx, pid)
             self.enqueue(conn, ctx, pid, to_kind=kind, to_id=to, kind="report", ref_task=a["task_id"],
-                         body={"task_id": a["task_id"], "session": a["session"], **report,
+                         body={"task_id": a["task_id"], "callsign": p.callsign, "session": sid or None, **report,
                                "note": "done 은 hub_task_close 의 done 게이트가 판정한다 — 보고가 done 이 아니다"},
-                         from_callsign=str(p.callsign), from_session=a["session"])
+                         from_callsign=str(p.callsign), from_session=sid)
             return {"task_id": a["task_id"], "state": "reported"}
 
         return self.store.idempotent(ctx, a.get("request_id"), do)
 
-    def end_session(self, ctx: Ctx, session_id: str) -> None:
-        """세션 끝 (2.0 ``hub_session_end`` 에 session 을 실었을 때) — 열린 배정은 되돌린다 (요구 R17.4)."""
+    def end_session(self, ctx: Ctx, session_id: str | None = None) -> None:
+        """세션 끝 — 세션 상태만 ended 로 닫고 콜사인의 열린 배정은 유지한다."""
         p = self._callsign(ctx)
         pid = str(p.project_id)
         with self.store.write() as conn:
-            self._session_row(conn, p, session_id)
+            row = self._resolve_session(conn, p, session_id, required=False)
+            if row is None:
+                return
+            sid = str(row["id"])
             conn.execute("UPDATE session SET status = 'ended', ended_at = ?, waiting_since = NULL, version = version + 1 "
-                         "WHERE project_id = ? AND id = ?", (_iso(ctx.now), pid, session_id))
-            self.store._event(conn, ctx, pid, "session", session_id, "end", None, None)
-            for r in conn.execute("SELECT task_id FROM assignment WHERE project_id = ? AND session_id = ? "
-                                  "AND state IN ('offered', 'accepted')", (pid, session_id)).fetchall():
-                self._return(conn, ctx, pid, r["task_id"], "session_ended")
+                         "WHERE project_id = ? AND id = ?", (_iso(ctx.now), pid, sid))
+            self.store._event(conn, ctx, pid, "session", sid, "end", None, None)

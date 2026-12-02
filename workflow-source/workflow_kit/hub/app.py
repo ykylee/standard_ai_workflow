@@ -104,7 +104,7 @@ def build_app(store: Store, *, public_url: str, exposure: str = "loopback", cloc
             raise HubError(429, "wait_capacity", f"허브의 동시 대기 상한 {WAIT_CAPACITY} — 잠시 뒤 다시 불러요",
                            {"limit": WAIT_CAPACITY})
         orch = Orchestration(store)
-        sid = clean["session"]
+        sid = clean.get("session")
         waiting["n"] += 1
         start = time.monotonic()
         try:

@@ -157,7 +157,7 @@ func TestSessionExpireAfterSilence(t *testing.T) {
 	if err := st.DB().QueryRow("SELECT callsign FROM event WHERE project_id=? AND target_kind='session' AND target_id=? AND op='expire'", pid, old).Scan(&by); err != nil {
 		t.Fatal(err)
 	}
-	if state != "returned" || reason != "session_expired" || by != "hub" {
+	if state != "accepted" || reason != "" || by != "hub" {
 		t.Fatalf("assignment=%s/%s event by=%s", state, reason, by)
 	}
 	_, err = st.SessionUpdate(Ctx{Now: at, Via: "http", Principal: p}, old, map[string]any{"kind": "worker"})

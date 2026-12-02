@@ -154,8 +154,9 @@ def _wait_sync(store: Store, ctx: Ctx, a: dict[str, Any]) -> dict[str, Any]:
     """``hub_wait`` 의 막지 않는 경로 — 앱(MCP · HTTP)은 스레드 풀 밖 async 루프로 이것을 되풀이한다 (스펙 §6.2, DO3).
     여기(직접 부르기)서는 한 번 들여다보고 일이 없으면 바로 빈 응답이다."""
     orch = Orchestration(store)
-    got = orch.wait_poll(ctx, a["session"], first=True)
-    return got if got is not None else orch.wait_timeout(ctx, a["session"], 0)
+    sid = a.get("session")
+    got = orch.wait_poll(ctx, sid, first=True)
+    return got if got is not None else orch.wait_timeout(ctx, sid, 0)
 
 
 def _whoami(store: Store, ctx: Ctx, a: dict[str, Any]) -> dict[str, Any]:
@@ -229,7 +230,7 @@ TOOLS: dict[str, ToolSpec] = {
         ToolSpec("hub_approval_request", "token",
                  "사람 확인이 필요할 때 요청을 owner에게 전달한다. 웹 허브 확인 요청 메뉴에서 승인/거절하며 결과는 요청 콜사인의 허브 받은편지함으로 돌아온다. 승인 자체가 작업을 실행하지는 않는다. action 을 실으면 (migrate_import · migrate_marker · project_doc_put · knowledge_source_register) 사람이 계정 로그인으로 승인한 뒤 그 실행에만 쓰는 approval_id 가 된다.",
                  {"session": _STR, "title": _STR, "question": _STR, "details": _STR, "action": _OBJ},
-                 ("session", "title", "question"), lambda s, c, a: Confirmations(s).request(c, a)),
+                 ("title", "question"), lambda s, c, a: Confirmations(s).request(c, a)),
         ToolSpec("hub_harness_report", "token", "셋업 미지원 하네스의 비밀 없는 프로필 관측과 후보 경로를 검토 대기열에 제보한다. 관리자는 승인 시 검증된 mcp-http-json-v1 셋업 프로필도 함께 등록한다. 제보만으로 허브 설정은 바뀌지 않는다.",
                  {"report": _OBJ}, ("report",), lambda s, c, a: HarnessIntake(s).submit(c, a["report"])),
         ToolSpec("hub_harness_report_list", "token", "이 프로젝트가 제출한 하네스 제보 상태 목록.", {"status": _STR}, (),
@@ -437,46 +438,46 @@ TOOLS: dict[str, ToolSpec] = {
         ToolSpec("hub_session_update", "token",
                  "세션 칸 고침 — kind(interactive/worker) · allow_wait(켜기는 승인된 human 만) · delivery · harness_session_id.",
                  {"session": _STR, "kind": _STR, "allow_wait": {"type": "boolean"}, "delivery": _ARR,
-                  "harness_session_id": _STR}, ("session",),
+                  "harness_session_id": _STR}, (),
                  lambda s, c, a: Orchestration(s).session_update(c, a)),
         ToolSpec("hub_session_list", "token",
                  "프로젝트의 세션 · 상태(idle/working/waiting/ended/unknown — unknown 수는 따로) · 마지막 신호 · 열린 배정.",
                  {"status": _STR, "callsign": _STR}, (),
                  lambda s, c, a: Orchestration(s).session_list(c, a)),
         ToolSpec("hub_wait", "token",
-                 f"일 없는 세션이 기다린다 — 이 세션 앞 메시지가 오면 바로 돌려주고, 없으면 최대 {WAIT_CAP_S}초 뒤 빈 응답 "
+                 f"일 없는 콜사인(세션)이 기다린다 — 메시지가 오면 바로 돌려주고, 없으면 최대 {WAIT_CAP_S}초 뒤 빈 응답 "
                  "(call_again=true 면 다시 부른다). kind=worker 세션만 (사람이 보는 세션은 꺼짐). review_ideas 로 시작한 세션은 "
                  "배정이 없을 때 검토 대기 아이디어를 {kind: idea_review, idea_id} 일감으로 받는다 — hub_idea_claim 으로 맡는다.",
-                 {"session": _STR, "timeout_s": _INT}, ("session",), _wait_sync),
+                 {"session": _STR, "timeout_s": _INT}, (), _wait_sync),
         ToolSpec("hub_inbox_ack", "token",
                  "받은편지함 메시지 확인 — accept(배정 수락) · decline(거절 + reason) · seen(읽음 — 10분 지난 미확인 메시지도 정리). 같은 메시지에 다시 보내도 한 번.",
                  {"session": _STR, "message_id": _STR, "decision": _STR, "reason": _STR, "request_id": _REQ_ID},
-                 ("session", "message_id", "decision"), lambda s, c, a: Orchestration(s).ack(c, a)),
+                 ("message_id", "decision"), lambda s, c, a: Orchestration(s).ack(c, a)),
         ToolSpec("hub_inbox_list", "token", "받은편지함 읽기 (상태를 바꾸지 않는다) — session 을 주면 그 세션 앞까지.",
                  {"session": _STR, "state": _STR}, (), lambda s, c, a: Orchestration(s).inbox_list(c, a)),
         ToolSpec("hub_report", "token",
                  "배정받은 일의 보고 — 결과 요약 · 검증. 오케스트레이터 받은편지함에 간다. done 은 바꾸지 않는다 (hub_task_close 가 판정).",
                  {"session": _STR, "task_id": _STR, "summary": _STR, "verification": _STR, "request_id": _REQ_ID},
-                 ("session", "task_id", "summary"), lambda s, c, a: Orchestration(s).report(c, a)),
-        ToolSpec("hub_orch_declare", "token", "오케스트레이터 지정 — 승인된 human 소유자만. session = 대상 세션 ID.",
-                 {"session": _STR}, ("session",), lambda s, c, a: Orchestration(s).declare(c, a)),
-        ToolSpec("hub_orch_transfer", "token", "오케스트레이터 인계 — 승인된 human 소유자만. session = 새 대상.",
-                 {"session": _STR}, ("session",), lambda s, c, a: Orchestration(s).transfer(c, a)),
-        ToolSpec("hub_orch_release", "token", "오케스트레이터 lease 해제 — 소유자 또는 오케스트레이터 세션 자신(session).",
+                 ("task_id", "summary"), lambda s, c, a: Orchestration(s).report(c, a)),
+        ToolSpec("hub_orch_declare", "token", "오케스트레이터 지정 — 승인된 human 소유자만. callsign 또는 session.",
+                 {"session": _STR, "callsign": _STR}, (), lambda s, c, a: Orchestration(s).declare(c, a)),
+        ToolSpec("hub_orch_transfer", "token", "오케스트레이터 인계 — 승인된 human 소유자만. callsign 또는 session.",
+                 {"session": _STR, "callsign": _STR}, (), lambda s, c, a: Orchestration(s).transfer(c, a)),
+        ToolSpec("hub_orch_release", "token", "오케스트레이터 lease 해제 — 소유자 또는 오케스트레이터 콜사인 자신.",
                  {"session": _STR}, (), lambda s, c, a: Orchestration(s).release_lease(c, a)),
         ToolSpec("hub_orch_halt", "token", "정지 스위치 — 승인된 human 소유자만. on=true 면 새 배정 · 메시지 멈춤, 대기 중 세션에 release.",
                  {"on": {"type": "boolean"}}, ("on",), lambda s, c, a: Orchestration(s).halt(c, a)),
         ToolSpec("hub_orch_assign", "token",
-                 "task 를 세션에 배정 — 오케스트레이터 세션만 (session = 자기 세션 ID). 받은 세션이 hub_inbox_ack(accept) 하면 맡는다.",
-                 {"session": _STR, "task_id": _STR, "to_session": _STR, "note": _STR, "request_id": _REQ_ID},
-                 ("session", "task_id", "to_session"), lambda s, c, a: Orchestration(s).assign(c, a)),
-        ToolSpec("hub_orch_recall", "token", "열린 배정 회수 — 오케스트레이터 세션만. 받은 세션에 release.",
-                 {"session": _STR, "task_id": _STR, "reason": _STR}, ("session", "task_id"),
+                 "task 를 콜사인(또는 세션)에 배정 — 오케스트레이터만. 받은 콜사인이 hub_inbox_ack(accept) 하면 맡는다.",
+                 {"session": _STR, "task_id": _STR, "to_callsign": _STR, "to_session": _STR, "note": _STR, "request_id": _REQ_ID},
+                 ("task_id",), lambda s, c, a: Orchestration(s).assign(c, a)),
+        ToolSpec("hub_orch_recall", "token", "열린 배정 회수 — 오케스트레이터만. 받은 콜사인에 release.",
+                 {"session": _STR, "task_id": _STR, "reason": _STR}, ("task_id",),
                  lambda s, c, a: Orchestration(s).recall(c, a)),
         ToolSpec("hub_orch_message", "token",
-                 "메시지 — 오케스트레이터 세션만. to = 세션 ID(S-…) 또는 콜사인, kind = note · release.",
+                 "메시지 — 오케스트레이터만. to = 콜사인 또는 세션 ID(S-…), kind = note · release.",
                  {"session": _STR, "to": _STR, "body": {"type": ["string", "object"]}, "kind": _STR, "request_id": _REQ_ID},
-                 ("session", "to", "body"), lambda s, c, a: Orchestration(s).message(c, a)),
+                 ("to", "body"), lambda s, c, a: Orchestration(s).message(c, a)),
         ToolSpec("hub_relay_invite", "token", "PC 중계 초대 코드 — 승인된 human 소유자만. 코드는 응답에만 있고 한 번 · 24시간.",
                  {}, (), lambda s, c, a: Relays(s).invite(c, a)),
         ToolSpec("hub_relay_list", "token", "이 프로젝트의 PC 중계 — host_id · 이름 · 어댑터 · 마지막 연결.",
@@ -484,12 +485,12 @@ TOOLS: dict[str, ToolSpec] = {
         ToolSpec("hub_relay_revoke", "token", "PC 중계 거두기 — 그 중계를 초대한 owner 만.",
                  {"host_id": _STR}, ("host_id",), lambda s, c, a: Relays(s).revoke(c, a["host_id"])),
         ToolSpec("hub_orch_request_session", "token",
-                 "PC 중계에 새 세션 요청 — 오케스트레이터 세션만, owner 승인 뒤 실행. dir_alias 는 그 PC 허용 목록의 별칭.",
+                 "PC 중계에 새 세션 요청 — 오케스트레이터만, owner 승인 뒤 실행. dir_alias 는 그 PC 허용 목록의 별칭.",
                  {"session": _STR, "host_id": _STR, "dir_alias": _STR, "harness": _STR, "permission_mode": _STR,
-                  "prompt": _STR, "request_id": _REQ_ID}, ("session", "host_id", "dir_alias", "harness"),
+                  "prompt": _STR, "request_id": _REQ_ID}, ("host_id", "dir_alias", "harness"),
                  lambda s, c, a: Relays(s).request_session(c, a)),
-        ToolSpec("hub_orch_request_stop", "token", "중계가 띄운 세션의 멈춤 요청 — 오케스트레이터 세션만, owner 승인 뒤 실행.",
-                 {"session": _STR, "target_session": _STR, "reason": _STR}, ("session", "target_session"),
+        ToolSpec("hub_orch_request_stop", "token", "중계가 띄운 세션의 멈춤 요청 — 오케스트레이터만, owner 승인 뒤 실행.",
+                 {"session": _STR, "target_session": _STR, "reason": _STR}, ("target_session",),
                  lambda s, c, a: Relays(s).request_stop(c, a)),
         ToolSpec("hub_approval_decide", "token", "세션 · 멈춤 요청 승인 — 승인된 human 소유자만. decision = approve · reject.",
                  {"request_id": _STR, "decision": _STR, "note": _STR}, ("request_id", "decision"),
@@ -562,16 +563,16 @@ def call(store: Store, name: str, args: dict[str, Any], ctx: Ctx) -> dict[str, A
     spec, clean = prepare(store, name, args, ctx)
     if spec.bundle != "token":
         return spec.handler(store, ctx, clean)
-    # 2.1 공통 ``session`` (스펙 §4-2 · §6.1) — 신호를 남기고, 응답에 받은편지함을 싣는다 (실을 것이 없으면 칸 없음).
+    # 2.1 공통 ``session`` (스펙 §4-2 · §6.1) — 생략 시 콜사인으로 신호를 남기고 받은편지함을 싣는다.
     session = clean.get("session") if isinstance(clean.get("session"), str) else None
     orch = Orchestration(store)
-    if session is not None and name not in TARGET_SESSION_TOOLS and name not in SELF_SIGNAL_TOOLS:
-        orch.signal(ctx, session)  # 세션 시작 두 번째 호출(받은 ID 문자열) · 오케스트레이터 도구도 신호다 (lease 갱신)
+    if (session is not None or name != "hub_session_start") and name not in TARGET_SESSION_TOOLS and name not in SELF_SIGNAL_TOOLS:
+        orch.signal(ctx, session)  # 콜사인(또는 세션) 신호 + 오케스트레이터 lease 갱신
     if session is not None and name not in OWN_SESSION_TOOLS:
         clean.pop("session")
     result = spec.handler(store, ctx, clean)
-    if name == "hub_session_end" and session is not None:
-        orch.end_session(ctx, session)  # 열린 배정은 되돌린다 (요구 R17.4)
+    if name == "hub_session_end":
+        orch.end_session(ctx, session)
         return result
     if name in NO_PIGGYBACK_TOOLS:
         return result

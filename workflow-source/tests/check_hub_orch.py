@@ -74,7 +74,7 @@ class Env:
                                                  "callsign": "owner-h", "kind": "human"}, None)
         self.pid = reg["project_id"]
         self.tok = {"owner-h": reg["token"]}
-        for cs, kind in (("agent-a", "agent"), ("agent-b", "agent")):
+        for cs, kind in (("agent-a", "agent"), ("agent-b", "agent"), ("agent-c", "agent")):
             self.tok[cs] = self.call("hub_callsign_register", {"project_id": self.pid, "callsign": cs, "kind": kind},
                                      None)["token"]
 
@@ -153,6 +153,7 @@ def case_2_3(e: Env) -> None:
             f"s1={s1} s1b={s1b} s2={s2} resumed={resumed.get('id')} {not_yours} {bad} {ended}")
 
     s3 = e.session("agent-b", kind="worker")
+    s4 = e.session("agent-c", kind="worker")
     st = {}
     st["idle"] = e.call("hub_session_list", {}, "agent-b")
     with e.store.write() as c:
@@ -163,9 +164,10 @@ def case_2_3(e: Env) -> None:
     waiting = e.call("hub_session_list", {"callsign": "agent-b"}, "agent-b")["sessions"][0]["status"]
     later = e.call("hub_session_list", {}, "agent-a", T0 + timedelta(minutes=16))
     by_id = {s["id"]: s["status"] for s in later["sessions"]}
-    ok = (working == "working" and waiting == "waiting" and by_id.get(s1) == "unknown" and by_id.get(s2) == "ended"
-          and later["unknown"] >= 1 and "idle" not in {by_id.get(s1)}
-          and {s["status"] for s in st["idle"]["sessions"] if s["id"] == s1} == {"idle"})
+    ok = (working == "working" and waiting == "waiting" and by_id.get(s4) == "unknown"
+          and by_id.get(s1) == "ended" and by_id.get(s2) == "ended"
+          and later["unknown"] >= 1 and "idle" not in {by_id.get(s4)}
+          and {s["status"] for s in st["idle"]["sessions"] if s["id"] == s4} == {"idle"})
     _record("case 3 (상태 5값 · unknown 은 idle 로 안 셈)", ok, f"working={working} waiting={waiting} later={by_id}")
 
 
@@ -189,8 +191,8 @@ def case_13(tmp: Path) -> None:
     ok = (before[old]["status"] == "unknown" and before[old]["end_reason"] is None
           and after[old]["status"] == "ended" and after[old]["end_reason"] == "expired" and after[old]["ended_at"]
           and after[fresh]["status"] == "unknown" and after[done]["end_reason"] == "ended"
-          and tuple(ret) == ("returned", "session_expired") and [r[0] for r in ev] == ["hub"] and gone == "session_ended")
-    _record("case 13 (신호 끊김 24시간 만료 — 23h 그대로 · 25h ended/expired · 배정 되돌림 · 410 · 스스로 끝냄은 ended)", ok,
+          and tuple(ret) == ("accepted", "") and [r[0] for r in ev] == ["hub"] and gone == "session_ended")
+    _record("case 13 (신호 끊김 24시간 만료 — 23h 그대로 · 25h ended/expired · 콜사인 배정 유지 · 410 · 스스로 끝냄은 ended)", ok,
             f"before={before[old]['status']} after={after[old]} fresh={after[fresh]['status']} done={after[done]['end_reason']} "
             f"ret={tuple(ret) if ret else None} ev={[r[0] for r in ev]} gone={gone}")
 
@@ -218,18 +220,11 @@ def case_4_5_6(e: Env) -> None:
     e.call("hub_task_list", {"session": s}, "agent-a", at11)
     states = {r["id"]: r["state"] for r in e.call("hub_inbox_list", {"session": s}, "agent-a", at11)["messages"]}
     late = e.err("hub_inbox_ack", {"session": s, "message_id": ids[1], "decision": "accept"}, "agent-a", at11)
-    # 정리 — seen 만 받고, 끝난 세션 앞 메시지는 같은 콜사인의 다른 세션이 정리한다
+    # 정리 — seen 만 받고, 끝난 세션 앞 메시지는 같은 콜사인의 새 세션이 정리한다
     tidy = e.call("hub_inbox_ack", {"session": s, "message_id": ids[1], "decision": "seen"}, "agent-a", at11)
     other = e.session("agent-a", harness_session_id="pig-2")
-    ack_other = {"session": other, "message_id": ids[2], "decision": "seen"}
-    alive = e.err("hub_inbox_ack", ack_other, "agent-a", at11)
-    tmp = e.session("agent-a", harness_session_id="pig-3", kind="worker")
-    gone = e.send("session", tmp, {"n": "gone"}, at11)
-    with e.store.write() as conn:
-        conn.execute("UPDATE inbox_message SET state = 'unacknowledged' WHERE id = ?", (gone,))
-        conn.execute("UPDATE session SET status = 'ended' WHERE id = ?", (tmp,))
-    tidied = e.call("hub_inbox_ack", {"session": other, "message_id": gone, "decision": "seen"}, "agent-a", at11)
-    stolen = e.send("session", tmp, {"n": "stolen"}, at11)
+    tidied = e.call("hub_inbox_ack", {"session": other, "message_id": ids[2], "decision": "seen"}, "agent-a", at11)
+    stolen = e.send("session", s, {"n": "stolen"}, at11)
     shapes = [e.send("callsign", "agent-a", {}, at11) for _ in range(4)]
     with e.store.write() as conn:
         conn.execute("UPDATE inbox_message SET state = 'unacknowledged' WHERE id = ?", (stolen,))
@@ -240,15 +235,15 @@ def case_4_5_6(e: Env) -> None:
     bodies = {m["id"]: m["body"] for m in e.call("hub_inbox_list", {}, "agent-a", at11)["messages"]}
     acked = [e.call("hub_inbox_ack", {"session": other, "message_id": m, "decision": "seen"}, "agent-a", at11)["state"] for m in shapes]
     _record("case 12 (객체가 아닌 본문도 나열 · 확인한다)", [bodies[m] for m in shapes] == ["글", "글", [1], [1]] and acked == ["acked"] * 4, f"{acked}")
-    _record("case 11 (미확인 정리 — seen · 끝난 세션 것은 같은 콜사인 · 산 세션 것과 남의 콜사인은 403)",
-            theft == "message_not_yours" and tidy["state"] == "acked" and alive == "message_not_yours" and tidied["state"] == "acked", f"{tidy} {alive} {tidied}")
+    _record("case 11 (미확인 정리 — seen · 승계된 세션 것은 같은 콜사인 · 남의 콜사인은 403)",
+            theft == "message_not_yours" and tidy["state"] == "acked" and tidied["state"] == "acked", f"{tidy} {tidied}")
     ok5 = (ids[0] not in again_ids and again_ids == ids[1:4] and flagged and states[ids[0]] == "acked"
            and all(states[i] == "unacknowledged" for i in ids[1:]) and late == "ack_too_late")
     _record("case 5 (실림 ≠ 소비 — 60초 재전달 · ack 된 것 제외 · 10분 unacknowledged · 늦은 ack)", ok5,
             f"again={again_ids} flagged={flagged} states={states} late={late}")
 
-    big = [e.send("session", s, {"pad": "x" * 3500}, T0 + timedelta(minutes=30)) for _ in range(3)]
-    rb = e.call("hub_task_list", {"session": s}, "agent-a", T0 + timedelta(minutes=30))
+    big = [e.send("session", other, {"pad": "x" * 3500}, T0 + timedelta(minutes=30)) for _ in range(3)]
+    rb = e.call("hub_task_list", {"session": other}, "agent-a", T0 + timedelta(minutes=30))
     ok4b = [m["id"] for m in rb["hub_inbox"]["messages"]] == big[:2]
     cs_msg = e.send("callsign", "agent-a", {"to": "callsign"}, T0 + timedelta(minutes=40))
     rc = e.call("hub_whoami", {}, "agent-a", T0 + timedelta(minutes=40))
@@ -264,13 +259,13 @@ def case_4_5_6(e: Env) -> None:
     # 6 — 수신 확인
     at45 = T0 + timedelta(minutes=45)
     s_b = e.session("agent-b", at45, kind="worker")
-    m = e.send("session", s, {"x": 1}, at45)
+    m = e.send("callsign", "agent-a", {"x": 1}, at45)
     other = e.send("session", s_b, {"y": 1}, at45)
-    a1 = e.call("hub_inbox_ack", {"session": s, "message_id": m, "decision": "decline", "reason": "범위 밖"},
+    a1 = e.call("hub_inbox_ack", {"message_id": m, "decision": "decline", "reason": "범위 밖"},
                 "agent-a", at45)
-    a2 = e.call("hub_inbox_ack", {"session": s, "message_id": m, "decision": "decline"}, "agent-a", at45)
-    a3 = e.err("hub_inbox_ack", {"session": s, "message_id": m, "decision": "accept"}, "agent-a", at45)
-    a4 = e.err("hub_inbox_ack", {"session": s, "message_id": other, "decision": "seen"}, "agent-a", at45)
+    a2 = e.call("hub_inbox_ack", {"message_id": m, "decision": "decline"}, "agent-a", at45)
+    a3 = e.err("hub_inbox_ack", {"message_id": m, "decision": "accept"}, "agent-a", at45)
+    a4 = e.err("hub_inbox_ack", {"message_id": other, "decision": "seen"}, "agent-a", at45)
     _record("case 6 (수신 확인 — 멱등 · 다른 결정 409 · 남의 메시지 403 · decline)",
             a1["state"] == "declined" and a2.get("unchanged") is True and a3 == "already_acked"
             and a4 == "message_not_yours", f"{a1} {a2} {a3} {a4}")
@@ -332,7 +327,7 @@ def case_9_10(tmp: Path) -> None:
             now = datetime.now(timezone.utc)
             ctx = Ctx(now=now, via="http", principal=store.authenticate(tok))
             with store.write() as conn:
-                orch.enqueue(conn, ctx, pid, to_kind="session", to_id=sid, kind="note", body=body,
+                orch.enqueue(conn, ctx, pid, to_kind="callsign", to_id="agent-w", kind="note", body=body,
                              from_callsign="agent-w")
 
         out: dict[str, Any] = {}
@@ -373,10 +368,10 @@ def case_9_10(tmp: Path) -> None:
         _record("case 9 (대기 async — 투입 뒤 깸 · 상한 빈 응답 · 대기 45개 중 다른 도구 즉시)", woke and timed and free,
                 f"woke={code} dt={out.get('dt')} body={str(body)[:160]} timed={code2} dt2={dt2:.1f} whoami={code3} dt3={dt3:.2f}")
 
-        # 대기를 시작한 **뒤에** 넣는다 — 미리 넣어 두면 대기 루프가 없어도 통과한다.
+        # 대기를 시작한 **뒤에** 넣는다 — 미리 넣어 두면 대기 루프가 없어도 통과한다. session 인자 없이도 콜사인으로 동작한다.
         timer = threading.Timer(1.5, push, args=({"mcp": 1},))
         timer.start()
-        _names, results = _mcp_session(hub.base, tok, [("hub_wait", {"session": sid, "timeout_s": 8})])
+        _names, results = _mcp_session(hub.base, tok, [("hub_wait", {"timeout_s": 8})])
         timer.join()
         is_error, structured = results[0]
         ok10 = not is_error and [m["body"] for m in (structured or {}).get("work", [])] == [{"mcp": 1}]

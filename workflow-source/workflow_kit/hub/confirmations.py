@@ -59,11 +59,10 @@ class Confirmations:
         if not p.callsign:
             raise invalid_field("callsign", "콜사인 토큰이 필요해요")
         session_id = args.get("session")
-        if not isinstance(session_id, str):
-            raise invalid_field("session", "세션 식별자가 필요해요")
         with self.store.write() as conn:
-            self.orch._session_row(conn, p, session_id)
-            request_id, prepared = self.create(conn, ctx, p, title, question, details, args.get("action"), session_id)
+            srow = self.orch._resolve_session(conn, p, session_id, required=False)
+            sid = str(srow["id"]) if srow is not None else ""
+            request_id, prepared = self.create(conn, ctx, p, title, question, details, args.get("action"), sid)
         if prepared is not None:
             return {"request": {"id": request_id, "state": "pending", "title": title, "action": prepared[0]},
                     "approval_id": request_id,

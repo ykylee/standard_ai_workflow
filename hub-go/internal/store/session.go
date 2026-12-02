@@ -55,31 +55,6 @@ func (s *Store) expireSessions(tx *sql.Tx, ctx Ctx, projectID string) error {
 			map[string]any{"status": "ended", "reason": "no_signal_24h"}, &hub); err != nil {
 			return err
 		}
-		arows, err := tx.Query("SELECT task_id FROM assignment WHERE project_id=? AND session_id=? AND state IN ('offered','accepted')", projectID, x.id)
-		if err != nil {
-			return err
-		}
-		tasks := []string{}
-		for arows.Next() {
-			var t string
-			if err := arows.Scan(&t); err != nil {
-				_ = arows.Close()
-				return err
-			}
-			tasks = append(tasks, t)
-		}
-		if err := arows.Err(); err != nil {
-			_ = arows.Close()
-			return err
-		}
-		if err := arows.Close(); err != nil {
-			return err
-		}
-		for _, t := range tasks {
-			if err := s.returnOfferedAssignment(tx, ctx, projectID, t, "session_expired"); err != nil {
-				return err
-			}
-		}
 	}
 	return nil
 }
@@ -229,8 +204,42 @@ func (s *Store) RegisterSession(ctx Ctx, spec map[string]any) (map[string]any, e
 			if kind == "worker" {
 				allowWait = 1
 			}
-			if _, err := tx.Exec("INSERT INTO session (project_id,id,callsign,harness,harness_session_id,kind,allow_wait,delivery_json,guide_version,last_signal_at,started_at,review_ideas) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", p.ProjectID, sid, p.Callsign, harness, harnessSession, kind, allowWait, MustJSON(delivery), guideVersion, db.FormatISO(ctx.Now), db.FormatISO(ctx.Now), reviewInt); err != nil {
+			oldRows, err := tx.Query("SELECT id FROM session WHERE project_id=? AND callsign=? AND status='active'", p.ProjectID, p.Callsign)
+			if err != nil {
 				return nil, err
+			}
+			oldIDs := []string{}
+			for oldRows.Next() {
+				var oid string
+				if err := oldRows.Scan(&oid); err != nil {
+					_ = oldRows.Close()
+					return nil, err
+				}
+				oldIDs = append(oldIDs, oid)
+			}
+			_ = oldRows.Close()
+			nowISO := db.FormatISO(ctx.Now)
+			if _, err := tx.Exec("INSERT INTO session (project_id,id,callsign,harness,harness_session_id,kind,allow_wait,delivery_json,guide_version,last_signal_at,started_at,review_ideas) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", p.ProjectID, sid, p.Callsign, harness, harnessSession, kind, allowWait, MustJSON(delivery), guideVersion, nowISO, nowISO, reviewInt); err != nil {
+				return nil, err
+			}
+			if len(oldIDs) > 0 {
+				if _, err := tx.Exec("UPDATE session SET status='ended',ended_at=?,waiting_since=NULL,version=version+1 WHERE project_id=? AND callsign=? AND status='active' AND id!=?", nowISO, p.ProjectID, p.Callsign, sid); err != nil {
+					return nil, err
+				}
+				if _, err := tx.Exec("UPDATE orchestrator_lease SET session_id=?,version=version+1 WHERE project_id=? AND callsign=?", sid, p.ProjectID, p.Callsign); err != nil {
+					return nil, err
+				}
+				if _, err := tx.Exec("UPDATE assignment SET session_id=?,version=version+1 WHERE project_id=? AND callsign=? AND state IN ('offered','accepted')", sid, p.ProjectID, p.Callsign); err != nil {
+					return nil, err
+				}
+				for _, oid := range oldIDs {
+					if _, err := tx.Exec("UPDATE inbox_message SET to_kind='callsign',to_id=?,version=version+1 WHERE project_id=? AND to_kind='session' AND to_id=? AND state IN ('queued','delivered','unacknowledged')", p.Callsign, p.ProjectID, oid); err != nil {
+						return nil, err
+					}
+					if err := s.RecordEvent(tx, ctx, &p.ProjectID, "session", oid, "end", nil, map[string]any{"superseded_by": sid}, nil); err != nil {
+						return nil, err
+					}
+				}
 			}
 		}
 		verb := "start"
@@ -336,6 +345,27 @@ func (s *Store) checkOwnSession(tx *sql.Tx, p *Principal, id string) error {
 	return nil
 }
 
+func (s *Store) resolveSessionID(tx *sql.Tx, p *Principal, id string, required bool) (string, error) {
+	if id != "" {
+		if err := s.checkOwnSession(tx, p, id); err != nil {
+			return "", err
+		}
+		return id, nil
+	}
+	var resolved string
+	err := tx.QueryRow("SELECT id FROM session WHERE project_id=? AND callsign=? AND status='active' ORDER BY last_signal_at DESC, rowid DESC LIMIT 1", p.ProjectID, p.Callsign).Scan(&resolved)
+	if err == sql.ErrNoRows {
+		if required {
+			return "", &HubError{Status: 409, Code: "no_active_session", Message: "열린 세션이 없어요 — hub_session_start 로 세션을 열어요"}
+		}
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return resolved, nil
+}
+
 // Signal refreshes a session heartbeat and extends its active orchestrator lease.
 func (s *Store) Signal(ctx Ctx, id string) error {
 	p, err := NeedCallsign(ctx)
@@ -343,15 +373,18 @@ func (s *Store) Signal(ctx Ctx, id string) error {
 		return err
 	}
 	_, err = s.withWriteTx(func(tx *sql.Tx) (map[string]any, error) {
-		if err := s.checkOwnSession(tx, p, id); err != nil {
+		sid, err := s.resolveSessionID(tx, p, id, false)
+		if err != nil {
 			return nil, err
 		}
 		now := db.FormatISO(ctx.Now)
-		if _, err := tx.Exec("UPDATE session SET last_signal_at=?, idle_waits=0 WHERE project_id=? AND id=?", now, p.ProjectID, id); err != nil {
-			return nil, err
+		if sid != "" {
+			if _, err := tx.Exec("UPDATE session SET last_signal_at=?, idle_waits=0 WHERE project_id=? AND id=?", now, p.ProjectID, sid); err != nil {
+				return nil, err
+			}
 		}
-		_, err := tx.Exec("UPDATE orchestrator_lease SET expires_at=? WHERE project_id=? AND session_id=? AND expires_at>?",
-			db.FormatISO(ctx.Now.Add(15*time.Minute)), p.ProjectID, id, now)
+		_, err = tx.Exec("UPDATE orchestrator_lease SET expires_at=? WHERE project_id=? AND callsign=? AND expires_at>?",
+			db.FormatISO(ctx.Now.Add(15*time.Minute)), p.ProjectID, p.Callsign, now)
 		return nil, err
 	})
 	return err
@@ -414,7 +447,8 @@ func (s *Store) SessionUpdate(ctx Ctx, id string, values map[string]any) (map[st
 		return nil, err
 	}
 	out, err := s.withWriteTx(func(tx *sql.Tx) (map[string]any, error) {
-		if err := s.checkOwnSession(tx, p, id); err != nil {
+		id, err := s.resolveSessionID(tx, p, id, true)
+		if err != nil {
 			return nil, err
 		}
 		var kind, delivery, harnessSession string

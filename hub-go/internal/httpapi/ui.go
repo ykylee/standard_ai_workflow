@@ -645,13 +645,14 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		}
 		action, _ := body["action"].(string)
 		session, _ := body["session"].(string)
+		callsign, _ := body["callsign"].(string)
 		ctxWrite := store.Ctx{Now: now, Via: "ui", Principal: principal}
 		var result map[string]any
 		switch action {
 		case "declare":
-			result, err = s.cfg.Store.OrchDeclare(ctxWrite, session)
+			result, err = s.cfg.Store.OrchDeclare(ctxWrite, session, callsign)
 		case "transfer":
-			result, err = s.cfg.Store.OrchTransfer(ctxWrite, session)
+			result, err = s.cfg.Store.OrchTransfer(ctxWrite, session, callsign)
 		case "release":
 			result, err = s.cfg.Store.OrchRelease(ctxWrite, "")
 		default:

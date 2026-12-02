@@ -98,7 +98,7 @@ async function viewDecisions(pid, focus) {
       : "지금 기다리는 결정이 없어요.", empty.length && total ? ` · 없음: ${empty.join(", ")}` : "")),
     ...sections);
   const target = focus && document.getElementById(`dq-${focus}`);
-  if (target && focusedHash !== location.hash) { focusedHash = location.hash; target.scrollIntoView({ block: "start" }); }
+  if (target && appState.focusedHash !== location.hash) { appState.focusedHash = location.hash; target.scrollIntoView({ block: "start" }); }
 }
 
 // --- 화면: 아이디어 박스 — 사람이 적고 에이전트가 회신한다 -------------------------------------

@@ -184,7 +184,6 @@ function messageBody(body) {
 
 // --- 화면: 오케스트레이션 (M-053 WBS-53.1) -----------------------------------------------
 
-let focusedHash = null;  // 자동 새로고침마다 다시 스크롤하지 않는다
 async function viewOrchestration(pid, focus) {
   const { token, base, pr } = await projectHead(pid, "오케스트레이션");
   if (pr.status !== 200) { render(el("section", { class: "card" }, alertBox("bad", errorText(pr)))); return; }
@@ -409,7 +408,7 @@ async function viewOrchestration(pid, focus) {
   // 사람이 결정할 일이 먼저 — 승인 대기가 있으면 리스 제어보다 위에 (TASK-2026-11-26-claude-plex-017)
   if (pendingReqs.length) render(headCard, approvalsSection, leaseCard, unackSection, sessionsSection, assignSection, hostsSection);
   else render(headCard, leaseCard, approvalsSection, unackSection, sessionsSection, assignSection, hostsSection);
-  if (focus === "approvals" && focusedHash !== location.hash) { focusedHash = location.hash; approvalsSection.scrollIntoView({ block: "start" }); }
+  if (focus === "approvals" && appState.focusedHash !== location.hash) { appState.focusedHash = location.hash; approvalsSection.scrollIntoView({ block: "start" }); }
 }
 
 

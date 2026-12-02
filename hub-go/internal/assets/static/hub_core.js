@@ -11,6 +11,7 @@ export const appState = {
   signedInAccount: false,
   noticeNode: null,
   renderedHash: null,
+  focusedHash: null,
   routeFn: null,
 };
 export function setRoute(fn) { appState.routeFn = fn; }

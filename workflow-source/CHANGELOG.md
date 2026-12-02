@@ -301,6 +301,8 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- chore(release): prepare 3.13.2 (e53ede8c)
+- chore(release): keep the files generated while publishing 3.13.1 (73f34a8a)
 - chore(release): prepare 3.13.1 (b0b8b391)
 - chore(release): keep the files generated while publishing 3.13.0 (1c27c785)
 - chore(release): prepare 3.13.0 (7e6e3abb)
@@ -969,6 +971,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- fix(hub-ui): move focusedHash to appState in hub_core.js (12b54128)
 - fix(glossary): return POSIX path for GLOSSARY.md in suggest_impacted_docs_payload (7179e4c4)
 - fix(hub): both hubs blank-check and trim text with Python's whitespace set (e73b04de)
 - fix(hub): project document bodies read the same on the Python and Go hubs (97bb094e)

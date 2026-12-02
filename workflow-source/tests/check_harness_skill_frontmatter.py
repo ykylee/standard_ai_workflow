@@ -43,7 +43,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SOURCE_ROOT = REPO_ROOT / "workflow-source"
-RENDERERS = SOURCE_ROOT / "workflow_kit" / "bootstrap_lib" / "harnesses" / "renderers.py"
+HARNESSES_DIR = SOURCE_ROOT / "workflow_kit" / "bootstrap_lib" / "harnesses"
+RENDERERS = HARNESSES_DIR / "renderers.py"
 sys.path.insert(0, str(SOURCE_ROOT))
 
 from workflow_kit.upgrade_diff import stamp_marker  # noqa: E402
@@ -60,16 +61,17 @@ def _frontmatter_blocks() -> list[tuple[str, str]]:
     맨 앞 `---` 블록만 뽑는다. frontmatter 자체는 전부 정적이라 보간이 없다
     (그 사실도 case 0 에서 함께 확인한다).
     """
-    src = RENDERERS.read_text(encoding="utf-8")
-    tree = ast.parse(src)
     out: list[tuple[str, str]] = []
-    for node in tree.body:
-        if not isinstance(node, ast.FunctionDef):
-            continue
-        seg = ast.get_source_segment(src, node) or ""
-        m = re.search(r'"""---\n(.*?)\n---\n', seg, re.DOTALL)
-        if m:
-            out.append((node.name, m.group(1)))
+    for path in sorted(HARNESSES_DIR.glob("*.py")):
+        src = path.read_text(encoding="utf-8")
+        tree = ast.parse(src)
+        for node in tree.body:
+            if not isinstance(node, ast.FunctionDef):
+                continue
+            seg = ast.get_source_segment(src, node) or ""
+            m = re.search(r'"""---\n(.*?)\n---\n', seg, re.DOTALL)
+            if m:
+                out.append((node.name, m.group(1)))
     return out
 
 
@@ -240,15 +242,17 @@ def test_claude_code_surfaces_declare_description() -> bool:
     `render_claude_code_agents` 는 대상이 아니다 — 루트 `CLAUDE.md` 는 사람이 읽는
     산문 진입점이고 `check_docs` 의 metadata 계약을 따른다.
     """
-    src = RENDERERS.read_text(encoding="utf-8")
-    tree = ast.parse(src)
-    targets = [
-        node.name
-        for node in tree.body
-        if isinstance(node, ast.FunctionDef)
-        and node.name.startswith("render_claude_code_")
-        and node.name != "render_claude_code_agents"
-    ]
+    targets: list[str] = []
+    for path in sorted(HARNESSES_DIR.glob("*.py")):
+        src = path.read_text(encoding="utf-8")
+        tree = ast.parse(src)
+        targets.extend(
+            node.name
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef)
+            and node.name.startswith("render_claude_code_")
+            and node.name != "render_claude_code_agents"
+        )
     if len(targets) < 4:
         print(f"  FAIL: 대상 렌더러 {len(targets)}개 — 3 command + 1 skill 이상이어야 한다 "
               "(이름 규칙이 바뀌어 대상 0건으로 조용히 통과하는 것을 막는다)")

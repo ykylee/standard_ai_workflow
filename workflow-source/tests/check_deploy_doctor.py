@@ -910,8 +910,12 @@ def test_runtime_load_parses_etime_not_lstart() -> None:
     for bad in ("", "not-a-time", "1:2:3:4"):
         if _parse_etime(bad) is not None:
             problems.append(f"{bad!r} 를 파싱했다고 주장한다: {_parse_etime(bad)!r}")
-    src = (SOURCE_ROOT / "workflow_kit" / "deploy_doctor.py").read_text(encoding="utf-8")
-    if "lstart" in src.split("def _running_processes")[1].split("def ")[0]:
+    import inspect
+
+    from workflow_kit.deploy_doctor import _running_processes
+
+    src = inspect.getsource(_running_processes)
+    if "lstart" in src:
         problems.append("_running_processes 가 lstart 를 읽는다 — 로케일에 묶인다")
     _record("test_runtime_load_parses_etime_not_lstart", not problems, "; ".join(problems))
 

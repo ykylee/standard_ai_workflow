@@ -1251,7 +1251,7 @@ def test_bootstrap_channel_matches_plugin_skill_set() -> None:
 
     # 1) 생성기가 각 slug 에 대응하는 slash command 를 emit 하는가
     renderers_src = (
-        SOURCE_ROOT / "workflow_kit" / "bootstrap_lib" / "harnesses" / "renderers.py"
+        SOURCE_ROOT / "workflow_kit" / "bootstrap_lib" / "harnesses" / "claude_code.py"
     ).read_text(encoding="utf-8")
     missing_renderer = [
         slug for slug in sorted(plugin_slugs)

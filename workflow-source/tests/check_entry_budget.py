@@ -40,7 +40,7 @@ from workflow_kit.bootstrap_lib.harnesses.entry_sections import (  # noqa: E402
     read_first_section,
 )
 
-RENDERERS = SOURCE_ROOT / "workflow_kit" / "bootstrap_lib" / "harnesses" / "renderers.py"
+HARNESSES_DIR = SOURCE_ROOT / "workflow_kit" / "bootstrap_lib" / "harnesses"
 
 #: 공유 절로 옮기기 전의 옛 문안 표식. 하나라도 렌더러에 다시 생기면 사본이 돌아온 것이다.
 OLD_COPY_MARKERS = (
@@ -118,14 +118,16 @@ def _entry_renderer_sources() -> dict[str, str]:
     """
     import ast
 
-    source = RENDERERS.read_text(encoding="utf-8")
-    tree = ast.parse(source)
-    return {
-        node.name: ast.get_source_segment(source, node) or ""
-        for node in tree.body
-        if isinstance(node, ast.FunctionDef)
-        and (node.name.endswith("_agents") or node.name == "render_aider_conventions")
-    }
+    out: dict[str, str] = {}
+    for path in sorted(HARNESSES_DIR.glob("*.py")):
+        source = path.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and (
+                node.name.endswith("_agents") or node.name == "render_aider_conventions"
+            ):
+                out[node.name] = ast.get_source_segment(source, node) or ""
+    return out
 
 
 def case_2_no_old_copies_in_renderers() -> None:

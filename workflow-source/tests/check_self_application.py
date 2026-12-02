@@ -334,7 +334,7 @@ def _generated_run_default_labels() -> list[str]:
     `run` / …). 그래서 제목이 아니라 라벨을 계약으로 삼고, 그 라벨조차
     생성기 원문에서 읽어 온다.
     """
-    src_path = SOURCE_ROOT / "workflow_kit" / "bootstrap_lib" / "harnesses" / "renderers.py"
+    src_path = SOURCE_ROOT / "workflow_kit" / "bootstrap_lib" / "harnesses" / "claude_code.py"
     try:
         lines = src_path.read_text(encoding="utf-8").splitlines()
     except OSError:

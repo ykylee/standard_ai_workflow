@@ -134,13 +134,32 @@ def suggest_impacted_docs_payload(
     if work_backlog_index_path:
         impacted_documents.append(str(resolve_existing_path(work_backlog_index_path)))
 
+    has_code_or_doc = False
     for changed in changed_files:
         kind = classify_impacted_doc_file(changed)
         reasoning_notes.append(f"`{changed}` 는 `{kind}` 유형 변경으로 해석했다.")
         if kind in {"code", "config"} and not any([session_handoff_path, latest_backlog_path, work_backlog_index_path]):
             warnings.append("코드/설정 변경이지만 상태 문서 후보 경로가 제공되지 않았다.")
+        if kind in {"code", "doc"}:
+            has_code_or_doc = True
         if kind == "doc":
             impacted_documents.append(changed)
+
+    if has_code_or_doc:
+        glossary_rel = Path("docs/GLOSSARY.md")
+        glossary_abs: Path | None = None
+        if glossary_rel.is_file():
+            glossary_abs = glossary_rel
+        elif session_handoff_path:
+            handoff_p = Path(session_handoff_path)
+            for parent in handoff_p.parents:
+                cand = parent / "docs" / "GLOSSARY.md"
+                if cand.is_file():
+                    glossary_abs = cand
+                    break
+        if glossary_abs is not None:
+            impacted_documents.append(str(glossary_abs))
+            reasoning_notes.append("코드/문서 변경에 따라 용어집 교차 인덱스(`docs/GLOSSARY.md`) 정합 확인 대상으로 포함했다.")
 
     return {
         "status": "ok",

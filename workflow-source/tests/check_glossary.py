@@ -56,6 +56,33 @@ class TestGlossary(unittest.TestCase):
         self.assertEqual(rc2, 0)
         self.assertGreaterEqual(json.loads(buf2.getvalue())["count"], 1)
 
+    def test_template_and_doc_sync_integration(self) -> None:
+        import argparse
+        import tempfile
+        from workflow_kit.bootstrap_lib.renderers import render_glossary
+        from workflow_kit.common.read_only_bundle import suggest_impacted_docs_payload
+
+        rendered = render_glossary(argparse.Namespace(project_name="DemoApp", today="2026-12-02"))
+        self.assertIn("DemoApp", rendered)
+        self.assertIn("2026-12-02", rendered)
+        self.assertIn("wk glossary --query", rendered)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "docs").mkdir()
+            (root / "docs" / "GLOSSARY.md").write_text(rendered, encoding="utf-8")
+            (root / "ai-workflow" / "memory" / "active").mkdir(parents=True)
+            handoff = root / "ai-workflow" / "memory" / "active" / "session_handoff.md"
+            handoff.write_text("# Handoff\n", encoding="utf-8")
+            res = suggest_impacted_docs_payload(
+                changed_files=["src/app.py"],
+                session_handoff_path=str(handoff),
+                latest_backlog_path=None,
+                work_backlog_index_path=None,
+                tool_version="1.0.0",
+            )
+            self.assertTrue(any(p.endswith("docs/GLOSSARY.md") for p in res["impacted_documents"]))
+
 
 if __name__ == "__main__":
     unittest.main()

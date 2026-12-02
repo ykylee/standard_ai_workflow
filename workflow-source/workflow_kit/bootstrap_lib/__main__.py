@@ -94,6 +94,7 @@ from workflow_kit.bootstrap_lib.renderers import (  # noqa: E402
     render_assessment,
     render_backlog_index,
     render_daily_backlog,
+    render_glossary,
     render_initial_task_file,
     render_project_profile,
     render_project_status_assessment,
@@ -1095,6 +1096,9 @@ def main() -> int:
             sessions_dir.mkdir(parents=True, exist_ok=True)
             (sessions_dir / ".gitkeep").touch(exist_ok=True)
         _record_write(paths.status_assessment_path, render_project_status_assessment(args), force=args.force)
+        glossary_path = paths.target_root / "docs" / "GLOSSARY.md"
+        if not only_paths_enabled() and not glossary_path.exists():
+            _record_write(glossary_path, render_glossary(args), force=False)
         if args.adoption_mode == "existing":
             _record_write(paths.assessment_path, render_assessment(args, context), force=args.force)
 

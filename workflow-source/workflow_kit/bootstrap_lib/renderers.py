@@ -223,6 +223,12 @@ def render_backlog_index(args: argparse.Namespace) -> str:
     return content
 
 
+def render_glossary(args: argparse.Namespace) -> str:
+    """Render initial ``docs/GLOSSARY.md`` from ``glossary_template.md``."""
+    content = load_template("glossary_template.md")
+    return content.replace("<Project Name>", args.project_name).replace("<YYYY-MM-DD>", args.today)
+
+
 #: 옛 기본값. 이 값이 그대로 오면 "사용자가 고른 것" 이 아니라 "안 골랐다" 로 읽는다.
 _LEGACY_INITIAL_TASK_ID = "TASK-001"
 

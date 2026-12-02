@@ -4,7 +4,7 @@
 - 범위: 프로젝트 설계, 개발 및 표준, 분석 및 계획
 - 대상 독자: 개발자, AI 에이전트, 프로젝트 온보딩 담당자
 - 상태: stable
-- 최종 수정일: 2026-11-26
+- 최종 수정일: 2026-12-02
 - 관련 문서: [Documentation Governance](./index.md) (저장소 governance 의 진입점), [README.md](https://github.com/ykylee/standard_ai_workflow/blob/main/README.md)
 
 이 인덱스는 프로젝트의 영구 지식 자산(Knowledge Base)을 체계적으로 정리하여 개발자와 AI 에이전트의 온보딩 및 분석을 돕습니다.
@@ -16,6 +16,7 @@
 *시스템 구조 및 핵심 설계 원칙을 다룹니다.*
 
 - **[Project Profile](./PROJECT_PROFILE.md)**: 프로젝트 개요, 목적, 설치/실행 가이드 및 워크플로우 기본 규칙.
+- **[Project Glossary & Cross-Reference Index](./GLOSSARY.md)**: 핵심 도메인 용어 ↔ 정본 문서 ↔ Python/Go/JS 소스 ↔ 검증 테스트 1:1 연결 인덱스 (`wk glossary`).
 - **[Architecture docs](https://github.com/ykylee/standard_ai_workflow/tree/main/docs/architecture/)**: 프로젝트 아키텍처 개요 및 ADR.
 - **[Planning docs](https://github.com/ykylee/standard_ai_workflow/tree/main/docs/planning/)**: 마일스톤 및 상위 로드맵.
 

@@ -97,6 +97,7 @@ from workflow_kit.cli_commands_cache import (
 )
 from workflow_kit.cli_commands_codemap import (
     cmd_code_map,
+    cmd_glossary,
     cmd_tests_for,
 )
 from workflow_kit.cli_commands_doctor import (
@@ -159,6 +160,7 @@ __all__ = [
     "cmd_cache_merge_csv",
     # cli_commands_codemap 재-export
     "cmd_code_map",
+    "cmd_glossary",
     "cmd_tests_for",
     # cli_commands_doctor 재-export
     "cmd_doctor",

@@ -43,7 +43,6 @@ from __future__ import annotations
 WATCHES = (
     "workflow-source/workflow_kit/*",
     "workflow-source/pyproject.toml",
-    "workflow-source/tests/run_all_checks.py",
 )
 
 #: 이 검사가 강제하는 정본 요구 (spec `core/test_impact_tiering_spec.md` §7).

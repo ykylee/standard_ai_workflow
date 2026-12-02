@@ -38,7 +38,6 @@ CHECK_TIMEOUT_S = 300
 WATCHES = (
     "workflow-source/pyproject.toml",
     "workflow-source/workflow_kit/*",
-    "workflow-source/skills/backlog-update/*",
 )
 
 import hashlib

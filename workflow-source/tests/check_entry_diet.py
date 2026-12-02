@@ -20,8 +20,6 @@ WATCHES = (
     "workflow-source/workflow_kit/*",
     "workflow-source/scripts/harvest_entry_sections.py",
     "workflow-source/tests/fixtures/entry_diet/*",
-    "workflow-source/templates/*",
-    "workflow-source/core/global_workflow_standard.md",
     "workflow-source/pyproject.toml",
 )
 

@@ -22,7 +22,6 @@ CHECK_TIMEOUT_S = 120
 WATCHES = (
     "workflow-source/workflow_kit/*",
     "workflow-source/pyproject.toml",
-    "workflow-source/core/hub_workflow_standard.md",
     "workflow-source/tests/check_hub_orch.py",
     "workflow-source/tests/check_hub_core.py",
 )

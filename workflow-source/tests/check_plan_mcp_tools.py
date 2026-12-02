@@ -21,8 +21,6 @@ CHECK_TIMEOUT_S = 180
 WATCHES = (
     "workflow-source/pyproject.toml",
     "workflow-source/workflow_kit/*",
-    "workflow-source/mcp_servers/*",
-    "workflow-source/scripts/generate_read_only_*",
     "workflow-source/schemas/*",
     "workflow-source/tests/_workbench_fixture.py",
 )

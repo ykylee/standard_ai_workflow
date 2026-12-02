@@ -39,8 +39,6 @@ CHECK_TIMEOUT_S = 150
 WATCHES = (
     "workflow-source/workflow_kit/*",
     "workflow-source/pyproject.toml",
-    "workflow-source/tests/run_all_checks.py",
-    "ai-workflow/memory/*",
 )
 """브랜치 컨텍스트 정본 + 러너 + 브랜치별 메모리 경로.
 

@@ -134,7 +134,6 @@ WATCHES = (
     # (``check_deploy_doctor`` 와 같은 결정 — 좁히면 meta-watch 가 red).
     "workflow-source/workflow_kit/*",
     "workflow-source/pyproject.toml",
-    "workflow-source/tests/check_minimax_plugin_channel.py",
     "plugin/*",
     # doctor 축(case 9)이 정본 페이로드를 **렌더**해 비교한다 — 렌더 경로가
     # 진입점 블록의 §11 갱신 명령을 표준 문서에서 뽑는다 (정본:

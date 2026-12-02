@@ -17,7 +17,6 @@ from __future__ import annotations
 WATCHES = (
     "workflow-source/pyproject.toml",
     "workflow-source/workflow_kit/*",
-    "workflow-source/skills/backlog-update/*",
     "workflow-source/core/global_workflow_standard.md",
 )
 

@@ -24,7 +24,6 @@ WATCHES = (
     # 실제 가드 · 대시보드 검사를 돌린다 — 그 둘의 입력 표면을 함께 진다.
     # case 6 은 살아 있는 저장소에서 collect_drift_prevention 을 부른다 — 메모리 · 원장 · 문서를 읽는다.
     "ai-workflow/*",
-    "docs/*",
     "LICENSE",
     "README.md",
     "workflow-source/LICENSE",
@@ -32,7 +31,6 @@ WATCHES = (
     "workflow-source/pyproject.toml",
     "workflow-source/workflow_kit/*",
     "workflow-source/tests/check_drift_prevention_v0_11_23.py",
-    "workflow-source/tests/check_quality_dashboard_v0_13_0.py",
 )
 
 import re

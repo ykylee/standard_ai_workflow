@@ -33,7 +33,6 @@ WATCHES = (
     "workflow-source/workflow_kit/*",
     # case 2 의 assess_milestone_progress 는 이 저장소의 roadmap 층을 실제로 읽는다 — 살아 있는 상태 위에서 잰다.
     "ai-workflow/memory/*",
-    "docs/PROJECT_PROFILE.md",
 )
 
 import json

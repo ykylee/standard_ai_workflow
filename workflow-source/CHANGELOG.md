@@ -16,6 +16,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- feat(hub): shift task and orchestration state from session ID to callsign (205e46b6)
 - feat(mcp,hub): expose code_map, tests_for, glossary_lookup via MCP and prefer Hub/MCP over CLI (6cd164e4)
 - feat(session-end): include glossary maintenance and link verification in session close (048cace4)
 - feat(workflow): integrate glossary cross-reference pattern into bootstrap, standard rules, and doc-sync (725fcd95)
@@ -301,6 +302,8 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- chore(release): prepare 3.13.3 (21302e36)
+- chore(release): keep the files generated while publishing 3.13.2 (52f39fce)
 - chore(release): prepare 3.13.2 (e53ede8c)
 - chore(release): keep the files generated while publishing 3.13.1 (73f34a8a)
 - chore(release): prepare 3.13.1 (b0b8b391)

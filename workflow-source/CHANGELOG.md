@@ -301,6 +301,8 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- chore(release): prepare 3.13.1 (b0b8b391)
+- chore(release): keep the files generated while publishing 3.13.0 (1c27c785)
 - chore(release): prepare 3.13.0 (7e6e3abb)
 - chore(repo): remove leftover hub.pid and pr_body.txt; ignore /hub.pid (acd851ed)
 - chore(tests): remove 11 unused WATCHES globs flagged by meta-watch (ff0a8c51)
@@ -967,6 +969,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- fix(glossary): return POSIX path for GLOSSARY.md in suggest_impacted_docs_payload (7179e4c4)
 - fix(hub): both hubs blank-check and trim text with Python's whitespace set (e73b04de)
 - fix(hub): project document bodies read the same on the Python and Go hubs (97bb094e)
 - fix(hub,relay): screen copy and on-screen server messages speak in 해요체 (5a7f9bd6)

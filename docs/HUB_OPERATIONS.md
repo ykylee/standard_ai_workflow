@@ -4,7 +4,7 @@
 - 범위: 설치 · SQLite/PostgreSQL 선택 · 띄우기 · 노출과 공개 주소 · 토큰 · 프로젝트 셋업 안내 · 지침 · 백업과 복원 · 판 올리기 · 허브 간 이전 · 점검
 - 대상 독자: 허브 관리자, 저장소 관리자
 - 상태: beta
-- 최종 수정일: 2026-11-27
+- 최종 수정일: 2026-12-02
 - 관련 문서: [`../workflow-source/core/hub_spec.md`](../workflow-source/core/hub_spec.md) (계약 정본), [`planning/workflow-hub-requirements-2026-11.md`](./planning/workflow-hub-requirements-2026-11.md) (요구 · 실측 §16), [`RELEASE.md`](./RELEASE.md)
 
 허브는 **프로세스 하나와 SQLite 파일 또는 PostgreSQL 데이터베이스 하나**다. SQLite는 기본·테스트 저장소이고,
@@ -12,7 +12,7 @@ PostgreSQL은 Go와 Python 런타임이 함께 지원하는 서버 저장소다.
 참여한다. 하네스는 허브의 원격 MCP(`/mcp`)로 붙고, 셋업이 쓰는 파일은 `.gitignore` 한 줄 · 진입 파일 영역 ·
 하네스 설정 · 토큰 파일(`.workflow-hub/env`, git 제외) 뿐이다.
 
-버전 표시는 런타임 판과 kit 계약판을 구분한다. 현재 Go 허브 pilot과 Python wheel은 모두 **3.12.2**이며, 두 런타임이 구현하는
+버전 표시는 런타임 판과 kit 계약판을 구분한다. 현재 Go 허브 pilot과 Python wheel은 모두 **3.13.0**이며, 두 런타임이 구현하는
 kit 호환 계약은 **2.1.0**이다. 허브 `/healthz` 의 `hub_version`은 런타임, `kit_version`은 호환 계약 판이다.
 `X-Hub-Version` 과 `X-Hub-Kit` 응답 헤더도 같은 구분을 따른다.
 
@@ -319,7 +319,7 @@ python -m workflow_kit hub backup --db ~/workflow-hub/hub.db --out ~/backup/hub-
 
 ### 8.1 3.x pre-release pilot 런타임 선택
 
-Go 허브 pilot과 Python 허브 wheel은 **3.12.2**로 배포된다. 사내 Windows에서는 아래 보안 정책을 먼저 확인하고,
+Go 허브 pilot과 Python 허브 wheel은 **3.13.0**로 배포된다. 사내 Windows에서는 아래 보안 정책을 먼저 확인하고,
 Python 런타임은 별도 프로세스와 DB 사본으로 평가한다.
 
 #### 셋업 전 사내 Windows 확인
@@ -338,7 +338,7 @@ Windows PowerShell 예시 (SQLite 복제본으로 pilot):
 ```powershell
 py -3.11 -m venv "$env:USERPROFILE\workflow-hub\venv-3x"
 $py = "$env:USERPROFILE\workflow-hub\venv-3x\Scripts\python.exe"
-& $py -m pip install 'standard-ai-workflow[hub] @ https://github.com/ykylee/standard_ai_workflow/releases/download/v3.12.2/standard_ai_workflow-3.12.2-py3-none-any.whl'
+& $py -m pip install 'standard-ai-workflow[hub] @ https://github.com/ykylee/standard_ai_workflow/releases/download/v3.13.0/standard_ai_workflow-3.13.0-py3-none-any.whl'
 & $py -m workflow_kit hub serve --db "$env:USERPROFILE\workflow-hub\pilot-copy.db" --bind 127.0.0.1 --port 8770
 ```
 
@@ -348,7 +348,7 @@ $py = "$env:USERPROFILE\workflow-hub\venv-3x\Scripts\python.exe"
 ```sh
 python3 -m venv ~/workflow-hub/venv-3x
 ~/workflow-hub/venv-3x/bin/python -m pip install \
-  'standard-ai-workflow[hub] @ https://github.com/ykylee/standard_ai_workflow/releases/download/v3.12.2/standard_ai_workflow-3.12.2-py3-none-any.whl'
+  'standard-ai-workflow[hub] @ https://github.com/ykylee/standard_ai_workflow/releases/download/v3.13.0/standard_ai_workflow-3.13.0-py3-none-any.whl'
 ~/workflow-hub/venv-3x/bin/python -m workflow_kit hub serve \
   --db ~/workflow-hub/pilot-copy.db --bind 127.0.0.1 --port 8770
 ```
@@ -356,7 +356,7 @@ python3 -m venv ~/workflow-hub/venv-3x
 - Python은 SQLite에 경로를 직접 전달하므로 Go의 `file:` DSN URI 생성 경로를 거치지 않는다.
 - Go와 Python 모두 parity 및 rollback 검증이 끝나기 전까지 운영 DB에 연결하지 않는다. pilot 시에는 각각 독립된 일관된 DB 사본을 쓴다.
 - Go 3.0.0 pre-release는 Windows 경로 DSN 결함이 있어 Windows에서 쓰지 않는다. Go 수정판은 3.0.1 이후 판이다.
-  현재 Go/Python pilot은 3.12.2이며, Windows 사내 환경에서는 V3/EDR 정책에 따라 Python 경로를 우선한다.
+  현재 Go/Python pilot은 3.13.0이며, Windows 사내 환경에서는 V3/EDR 정책에 따라 Python 경로를 우선한다.
 
 ## 9. 허브 간 프로젝트 이전
 
@@ -378,7 +378,7 @@ Go 허브 3.3.1부터 광고하는 도구를 모두 구현한다(`not_implemente
 
 프로젝트 owner가 MCP 도구 `hub_knowledge_source_register`로 source ID, 등록된 repository key, Markdown allowlist를 등록한다. 온보딩하는 에이전트는 `hub_approval_request(action={type: "knowledge_source_register", source_id, repo_key, allowlist})`로 요청하고, 소유자가 화면의 **확인 요청**에서 경로 목록을 보고 승인하면 같은 인자에 `approval_id`를 실어 직접 등록한다(요청한 콜사인 · 24시간 · 한 번, 3.8.0~). 저장소 하나에 원본은 하나다 — 같은 저장소로 또 등록하면 `409 source_exists_for_repo`. 이후 세션은 저장소에서 문서를 읽은 뒤 `hub_knowledge_sync`에 commit SHA와 `{path,title,body}` 목록을 넘긴다. `hub_knowledge_search`는 자기 프로젝트의 Git 문서와 Wiki를 함께 검색하며 commit/revision/hash가 포함된 ref를 돌려준다. `hub_knowledge_get`은 ref에 고정된 과거 판도 읽는다. 관리 화면은 **지식** 탭에서 통합 검색, **결정** 탭에서 DCR 상태와 감사 timeline을 보여준다.
 
-DCR은 `hub_dcr_create`로 제안한다. project writer는 제안할 수 있지만 결정은 승인된 human project owner만 가능하다. **승인이 곧 확정이다**(3.7.0, 소유자 2026-11-26): 승인하는 같은 트랜잭션에서 Hub가 새 ADR을 허브 위키 `decisions/adr-NNN-<slug>.md`(위키 decision frontmatter)에 쓰고 DCR을 `accepted`로 바꾼다. 대상 Git ADR의 projection은 그때 `superseded`로 표시하고, 옛 ADR 본문은 고치지 않는다. ADR 번호는 위키와 Git 지식 원본의 ADR을 모두 보고 매긴다. 저장소에 파일로 두려면 위키 내보내기(`hub_wiki_export`)를 쓴다 — Hub는 Git commit/push를 수행하지 않는다. 3.6.1 이하에서 승인돼 `approved_pending_export`에 남은 DCR은 예전처럼 같은 내용을 등록 source에서 sync하면 `accepted`가 된다. 거절도 결정 근거와 함께 남는다.
+DCR은 `hub_dcr_create`로 제안한다. project writer는 제안할 수 있지만 결정은 승인된 human project owner만 가능하다. **승인이 곧 확정이다**(3.7.0, 소유자 2026-12-02): 승인하는 같은 트랜잭션에서 Hub가 새 ADR을 허브 위키 `decisions/adr-NNN-<slug>.md`(위키 decision frontmatter)에 쓰고 DCR을 `accepted`로 바꾼다. 대상 Git ADR의 projection은 그때 `superseded`로 표시하고, 옛 ADR 본문은 고치지 않는다. ADR 번호는 위키와 Git 지식 원본의 ADR을 모두 보고 매긴다. 저장소에 파일로 두려면 위키 내보내기(`hub_wiki_export`)를 쓴다 — Hub는 Git commit/push를 수행하지 않는다. 3.6.1 이하에서 승인돼 `approved_pending_export`에 남은 DCR은 예전처럼 같은 내용을 등록 source에서 sync하면 `accepted`가 된다. 거절도 결정 근거와 함께 남는다.
 
 기본 공유 범위는 프로젝트 callsign이다. 다른 프로젝트의 문서는 검색 결과에 나타나지 않는다. PostgreSQL을 쓰는 경우 schema migration은 허브 시작 시 자동 적용되며, SQLite에서 PostgreSQL로 옮길 때도 기존 DB 이관 절차가 새 표를 함께 복사한다.
 

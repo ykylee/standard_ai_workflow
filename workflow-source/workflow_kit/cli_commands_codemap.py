@@ -16,7 +16,7 @@ __all__ = ["cmd_code_map", "cmd_glossary", "cmd_tests_for"]
 @register("code-map")
 def cmd_code_map(argv: list[str]) -> int:
     """Build or query the repository symbol/line code map."""
-    parser = argparse.ArgumentParser(prog="wk code-map")
+    parser = argparse.ArgumentParser(prog="code-map")
     parser.add_argument("--repo-root", default=".", help="Repository root path.")
     parser.add_argument("--query", default=None, help="Filter files/symbols by case-insensitive substring.")
     parser.add_argument("--include-docs", action="store_true", help="Include Markdown heading outlines.")
@@ -50,7 +50,7 @@ def cmd_code_map(argv: list[str]) -> int:
 @register("tests-for")
 def cmd_tests_for(argv: list[str]) -> int:
     """Find check_*.py scripts whose WATCHES match the given file paths."""
-    parser = argparse.ArgumentParser(prog="wk tests-for")
+    parser = argparse.ArgumentParser(prog="tests-for")
     parser.add_argument("files", nargs="+", help="Changed or target file paths.")
     parser.add_argument("--repo-root", default=".", help="Repository root path.")
     parser.add_argument("--json", action="store_true", help="Emit JSON output.")
@@ -75,7 +75,7 @@ def cmd_tests_for(argv: list[str]) -> int:
 @register("glossary")
 def cmd_glossary(argv: list[str]) -> int:
     """Query docs/GLOSSARY.md or verify its doc/source/test links."""
-    parser = argparse.ArgumentParser(prog="wk glossary")
+    parser = argparse.ArgumentParser(prog="glossary")
     parser.add_argument("--repo-root", default=".", help="Repository root path.")
     parser.add_argument("--query", default=None, help="Filter entries by term, alias, or definition.")
     parser.add_argument("--verify", action="store_true", help="Verify all referenced doc/source/test paths exist.")

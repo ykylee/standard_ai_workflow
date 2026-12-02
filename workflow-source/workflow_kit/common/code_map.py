@@ -49,6 +49,7 @@ def iter_tracked_files(repo_root: Path) -> list[str]:
         ["git", "-C", str(repo_root), "ls-files", "--cached", "--others", "--exclude-standard"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     )
     if proc.returncode == 0 and proc.stdout.strip():

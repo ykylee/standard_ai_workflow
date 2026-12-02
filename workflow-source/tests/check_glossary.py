@@ -13,9 +13,8 @@ from pathlib import Path
 WATCHES = (
     "docs/GLOSSARY.md",
     "workflow-source/pyproject.toml",
-    "workflow-source/workflow_kit/common/glossary.py",
-    "workflow-source/workflow_kit/cli_commands_codemap.py",
-    "workflow-source/workflow_kit/workflow_kit_cli.py",
+    "workflow-source/templates/glossary_template.md",
+    "workflow-source/workflow_kit/*",
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]

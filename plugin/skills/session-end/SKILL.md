@@ -23,7 +23,7 @@ Close a session in the order **update memory → commit → push** — the memor
    checkpoint is session-local and never committed.
 2. Bring the task statuses in today's backlog in line with the actual results (`planned` / `in_progress` / `blocked` / `done`).
 3. **Regenerate** `state.json` (never hand-edit it — see the §11 contract below).
-4. If new domain terms or module boundaries were introduced, update the glossary (Hub Wiki `topics/glossary.md` via `hub_wiki_ingest` and/or `docs/GLOSSARY.md`) and verify links via MCP `glossary_lookup(verify=true)` (fallback: `wk glossary --verify`).
+4. If new domain terms or module boundaries were introduced, update the glossary (Hub Wiki `topics/glossary.md` via `hub_wiki_ingest` and/or `docs/GLOSSARY.md`) and verify links via MCP `glossary_lookup(verify=true)` (fallback: `python -m workflow_kit --command=glossary --verify`).
 5. Make sure the updates from 1–4 land in the **same commit**, then push.
 
 ## Usage

@@ -41,6 +41,6 @@
     "plan_inbox",
     "plan_import"
   ],
-  "tool_version": "3.12.2",
+  "tool_version": "3.13.0",
   "transport_phase": "jsonrpc_draft"
 }

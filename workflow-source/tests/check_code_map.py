@@ -11,10 +11,7 @@ from pathlib import Path
 
 WATCHES = (
     "workflow-source/pyproject.toml",
-    "workflow-source/workflow_kit/common/code_outline.py",
-    "workflow-source/workflow_kit/common/code_map.py",
-    "workflow-source/workflow_kit/cli_commands_codemap.py",
-    "workflow-source/workflow_kit/workflow_kit_cli.py",
+    "workflow-source/workflow_kit/*",
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -66,20 +63,31 @@ class TestCodeMapAndTestsFor(unittest.TestCase):
         import io
         from contextlib import redirect_stdout
 
-        buf1 = io.StringIO()
-        with redirect_stdout(buf1):
-            rc1 = cli_main(["code-map", "--repo-root", str(REPO_ROOT), "--query", "extract_symbols", "--json"])
-        self.assertEqual(rc1, 0)
-        data1 = json.loads(buf1.getvalue())
-        self.assertTrue(any(f["path"].endswith("code_outline.py") for f in data1["files"]))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "src").mkdir()
+            (root / "src" / "code_outline.py").write_text("def extract_symbols():\n    return []\n", encoding="utf-8")
+            tests_dir = root / "workflow-source" / "tests"
+            tests_dir.mkdir(parents=True)
+            (tests_dir / "check_code_map.py").write_text(
+                'WATCHES = ("src/code_outline.py",)\n',
+                encoding="utf-8",
+            )
 
-        buf2 = io.StringIO()
-        with redirect_stdout(buf2):
-            rc2 = cli_main(["tests-for", "--repo-root", str(REPO_ROOT), "workflow-source/workflow_kit/common/code_outline.py", "--json"])
-        self.assertEqual(rc2, 0)
-        data2 = json.loads(buf2.getvalue())
-        checks = {c["check"] for c in data2["checks"]}
-        self.assertIn("check_code_map.py", checks)
+            buf1 = io.StringIO()
+            with redirect_stdout(buf1):
+                rc1 = cli_main(["code-map", "--repo-root", str(root), "--query", "extract_symbols", "--json"])
+            self.assertEqual(rc1, 0)
+            data1 = json.loads(buf1.getvalue())
+            self.assertTrue(any(f["path"].endswith("code_outline.py") for f in data1["files"]))
+
+            buf2 = io.StringIO()
+            with redirect_stdout(buf2):
+                rc2 = cli_main(["tests-for", "--repo-root", str(root), "src/code_outline.py", "--json"])
+            self.assertEqual(rc2, 0)
+            data2 = json.loads(buf2.getvalue())
+            checks = {c["check"] for c in data2["checks"]}
+            self.assertIn("check_code_map.py", checks)
 
 
 if __name__ == "__main__":

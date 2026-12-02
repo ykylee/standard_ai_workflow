@@ -65,7 +65,8 @@ def known_flags_for(fn: Callable[[list[str]], int]) -> frozenset[str]:
     mod_file = getattr(mod, "__file__", None)
     if mod_file:
         try:
-            tree = ast.parse(open(mod_file, encoding="utf-8").read())
+            with open(mod_file, encoding="utf-8") as f:
+                tree = ast.parse(f.read())
         except (OSError, SyntaxError):
             return frozenset(known)
         for n in tree.body:

@@ -40,6 +40,7 @@ EXEMPT_COMMANDS: dict[str, str] = {
     "doctor": "설치 진단 — 저장소 메모리를 쓰지 않는다",
     "dashboard": "읽기 · 보고", "dashboard-export": "읽기 · 보고", "alert": "읽기 · 보고",
     "plan-status": "읽기", "memory-index-query": "읽기", "graph-insights": "읽기", "consumer-metrics": "읽기",
+    "code-map": "읽기", "tests-for": "읽기", "glossary": "읽기",
     "detect-scope-drift": "읽기", "progress-nudge": "읽기", "doc-sync": "advisory — 제안만",
     "score-wiki-maintainability": "읽기", "score-wiki-trend": "읽기", "trend-chart": "읽기",
     "check-branch-protection": "읽기", "check-packaging": "kit 패키지 검사", "check-quickstart-stale-links": "읽기",

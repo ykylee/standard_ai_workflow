@@ -13,7 +13,6 @@ from workflow_kit.common.output_contracts import (
     output_json_schema_for_family,
 )
 
-
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SOURCE_ROOT = REPO_ROOT / "workflow-source"
 
@@ -67,7 +66,7 @@ def server_name_for_bundle(bundle: str) -> str:
     return READ_ONLY_SERVER_NAME
 
 
-def tool_specs_for_bundle(bundle: str = BUNDLE_ALL) -> tuple["ReadOnlyToolSpec", ...]:
+def tool_specs_for_bundle(bundle: str = BUNDLE_ALL) -> tuple[ReadOnlyToolSpec, ...]:
     if bundle not in BUNDLE_LABELS:
         raise ValueError(f"unknown bundle {bundle!r} (선언: {', '.join(BUNDLE_LABELS)})")
     if bundle == BUNDLE_READ_ONLY:
@@ -397,22 +396,29 @@ READ_ONLY_TOOL_SPECS: tuple[ReadOnlyToolSpec, ...] = (
     ),
     ReadOnlyToolSpec(
         name="smart_context_reader",
-        description="Extract specific function or class blocks from a Python file to reduce LLM context bloat.",
+        description="Extract specific symbol blocks or line-numbered outlines from Python/Go/JS/Markdown files.",
         script_path=SOURCE_ROOT / "mcp_servers" / "smart-context-reader" / "scripts" / "run_smart_reader.py",
         input_fields=(
             ReadOnlyToolFieldSpec(
                 name="file_path",
                 cli_flag="--file-path",
                 value_type="path",
-                description="Path to the Python file.",
+                description="Path to the source or markdown file (.py, .go, .js, .mjs, .md).",
                 required=True,
             ),
             ReadOnlyToolFieldSpec(
                 name="symbols",
                 cli_flag="--symbols",
                 value_type="string",
-                description="List of function or class names to extract. If empty, all are extracted.",
+                description="List of symbol or heading names to extract. If empty, all are returned.",
                 repeated=True,
+            ),
+            ReadOnlyToolFieldSpec(
+                name="mode",
+                cli_flag="--mode",
+                value_type="string",
+                description="Output mode: 'extract' (full blocks, default) or 'outline' (signatures and line spans).",
+                required=False,
             ),
         ),
         payload_example={

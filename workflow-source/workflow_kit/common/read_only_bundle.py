@@ -4,14 +4,12 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import cast, Any
+from typing import Any, cast
 
 from workflow_kit.common.change_types import classify_impacted_doc_file
 from workflow_kit.common.docs import missing_metadata_fields
-from workflow_kit.common.git import GitLogError, summarize_git_history
-from workflow_kit.common.rotation import rotate_handoff_tasks
 from workflow_kit.common.errors import build_error_result
-from workflow_kit.common.state.roadmap import build_roadmap_state
+from workflow_kit.common.git import GitLogError, summarize_git_history
 from workflow_kit.common.markdown import (
     find_broken_links,
     markdown_targets,
@@ -20,7 +18,8 @@ from workflow_kit.common.markdown import (
 )
 from workflow_kit.common.paths import resolve_existing_path
 from workflow_kit.common.project_docs import parse_backlog, task_label
-
+from workflow_kit.common.rotation import rotate_handoff_tasks
+from workflow_kit.common.state.roadmap import build_roadmap_state
 
 DATE_NAME_RE = re.compile(r"(\d{4}-\d{2}-\d{2})\.md$")
 
@@ -547,9 +546,10 @@ def smart_context_reader_payload(
     *,
     file_path: str,
     symbols: list[str] | None = None,
+    mode: str = "extract",
     tool_version: str,
 ) -> dict[str, Any]:
-    import ast
+    from workflow_kit.common.code_outline import SUPPORTED_CODE_SUFFIXES, extract_symbols
 
     path = resolve_existing_path(file_path)
 
@@ -557,8 +557,18 @@ def smart_context_reader_payload(
     extracted_content: list[str] = []
     not_found_symbols: list[str] = []
 
-    if path.suffix != ".py":
+    if path.suffix.lower() not in SUPPORTED_CODE_SUFFIXES:
         warnings.append(f"지원하지 않는 파일 형식입니다: {path.name}")
+        return {
+            "status": "error",
+            "tool_version": tool_version,
+            "extracted_content": [],
+            "not_found_symbols": symbols or [],
+            "warnings": warnings,
+        }
+
+    if mode not in {"extract", "outline"}:
+        warnings.append(f"지원하지 않는 mode 입니다: {mode} (extract | outline)")
         return {
             "status": "error",
             "tool_version": tool_version,
@@ -569,7 +579,7 @@ def smart_context_reader_payload(
 
     try:
         source = path.read_text(encoding="utf-8")
-        tree = ast.parse(source)
+        spans = extract_symbols(path, source)
     except SyntaxError as e:
         warnings.append(f"구문 오류가 있어 파일을 분석할 수 없습니다: {e}")
         return {
@@ -590,17 +600,20 @@ def smart_context_reader_payload(
         }
 
     lines = source.splitlines()
-    found_symbols = set()
+    found_symbols: set[str] = set()
 
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.ClassDef, ast.AsyncFunctionDef)):
-            if not symbols or node.name in symbols:
-                start = node.lineno - 1
-                end = node.end_lineno
-                content = "\n".join(lines[start:end])
-                block_type = type(node).__name__
-                extracted_content.append(f"--- Symbol: {node.name} ({block_type}) ---\n{content}")
-                found_symbols.add(node.name)
+    for span in spans:
+        if not symbols or span.name in symbols:
+            if mode == "outline":
+                extracted_content.append(
+                    f"L{span.start_line}-{span.end_line} [{span.kind}] {span.signature}"
+                )
+            else:
+                content = "\n".join(lines[span.start_line - 1 : span.end_line])
+                extracted_content.append(
+                    f"--- Symbol: {span.name} ({span.kind}, L{span.start_line}-{span.end_line}) ---\n{content}"
+                )
+            found_symbols.add(span.name)
 
     if symbols:
         not_found_symbols = [s for s in symbols if s not in found_symbols]

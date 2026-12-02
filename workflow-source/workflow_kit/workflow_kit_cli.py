@@ -76,14 +76,6 @@ import json
 import sys
 from typing import cast
 
-from workflow_kit.cli_registry import (
-    COMMANDS,
-    _has_flag,
-    _parse_flag,
-    _print_usage,
-    register,
-)
-
 # v1.1.7 부분 분할 (TASK-2026-08-11-main-011): 아래 from-import 는 재-export 이자
 # *등록 side effect* 다 — 각 cli_commands_* 모듈의 `@register` 가 import 시점에
 # `cli_registry.COMMANDS` 에 싣는다. 파일 하단의 `_register_tool_commands()` 호출
@@ -102,6 +94,10 @@ from workflow_kit.cli_commands_cache import (
     cmd_cache_prune,
     cmd_dashboard_export,
     cmd_trend_chart,
+)
+from workflow_kit.cli_commands_codemap import (
+    cmd_code_map,
+    cmd_tests_for,
 )
 from workflow_kit.cli_commands_doctor import (
     cmd_doctor,
@@ -131,8 +127,14 @@ from workflow_kit.cli_commands_release import (
     cmd_release_rollback,
     cmd_release_verify,
 )
+from workflow_kit.cli_registry import (
+    COMMANDS,
+    _has_flag,
+    _parse_flag,
+    _print_usage,
+    register,
+)
 from workflow_kit.common.stdio import force_utf8_stdio
-
 
 __all__ = [
     # registry (cli_registry 재-export)
@@ -155,6 +157,9 @@ __all__ = [
     "cmd_cache_lfu_decay_persist",
     "cmd_cache_lru_decay",
     "cmd_cache_merge_csv",
+    # cli_commands_codemap 재-export
+    "cmd_code_map",
+    "cmd_tests_for",
     # cli_commands_doctor 재-export
     "cmd_doctor",
     # cli_commands_memory 재-export
@@ -221,8 +226,8 @@ def cmd_federate(argv: list[str]) -> int:
     min_confidence = float(min_conf_s) if min_conf_s else 0.0
     try:
         from workflow_kit.phishing_federation import (
-            fetch_federated_phishing_urls,
             build_default_sources,
+            fetch_federated_phishing_urls,
         )
         sources = build_default_sources(phishtank_api_key=phishtank_key)
         result = fetch_federated_phishing_urls(sources, min_confidence=min_confidence)
@@ -316,10 +321,11 @@ def cmd_dashboard(argv: list[str]) -> int:
 
     try:
         from pathlib import Path as _P
+
         from workflow_kit.common.dashboard_data import (
             collect_dashboard_snapshot,
-            render_dashboard_markdown,
             render_dashboard_html,
+            render_dashboard_markdown,
         )
         ws_root = _P(workspace_root_s) if workspace_root_s else None
         snap = collect_dashboard_snapshot(ws_root, inline_guard=inline_guard)
@@ -464,8 +470,9 @@ def cmd_release_status(argv: list[str]) -> int:
     auto_bump = _has_flag(argv, "--auto-bump")
     try:
         # lazy import (release_status 는 v0.11.14 신규)
-        from workflow_kit.release_status import cmd_release_status as _impl
         import argparse
+
+        from workflow_kit.release_status import cmd_release_status as _impl
         args = argparse.Namespace(auto_bump=auto_bump)
         result = _impl(args)
         if use_json:

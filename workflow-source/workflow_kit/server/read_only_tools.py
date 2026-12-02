@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from workflow_kit.common.plan_mcp import plan_import_payload, plan_inbox_payload
 from workflow_kit.common.read_only_bundle import (
+    assess_milestone_progress_payload,
     check_doc_links_payload,
     check_doc_metadata_payload,
     check_quickstart_stale_links_payload,
@@ -12,13 +14,11 @@ from workflow_kit.common.read_only_bundle import (
     create_environment_record_stub_payload,
     create_session_handoff_draft_payload,
     latest_backlog_payload,
+    rotate_workflow_logs_payload,
+    smart_context_reader_payload,
     suggest_impacted_docs_payload,
     summarize_git_history_payload,
-    rotate_workflow_logs_payload,
-    assess_milestone_progress_payload,
-    smart_context_reader_payload,
 )
-from workflow_kit.common.plan_mcp import plan_import_payload, plan_inbox_payload
 from workflow_kit.common.writing_bundle import (
     apply_robust_patch_payload,
 )
@@ -100,6 +100,7 @@ def invoke_read_only_tool(*, tool_name: str, payload: dict[str, Any], tool_versi
         return smart_context_reader_payload(
             file_path=str(payload["file_path"]),
             symbols=payload.get("symbols"),
+            mode=str(payload.get("mode") or "extract"),
             tool_version=tool_version,
         )
     if tool_name == "apply_robust_patch":

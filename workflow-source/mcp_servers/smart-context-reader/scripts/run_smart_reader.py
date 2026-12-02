@@ -13,8 +13,9 @@ inject_workflow_source()
 from workflow_kit.common.read_only_bundle import smart_context_reader_payload
 
 def build_args(parser):
-    parser.add_argument("--file-path", required=True, help="Path to the Python file.")
-    parser.add_argument("--symbols", nargs="*", help="List of function or class names to extract.")
+    parser.add_argument("--file-path", required=True, help="Path to the source or markdown file (.py, .go, .js, .mjs, .md).")
+    parser.add_argument("--symbols", nargs="*", help="List of function, class, type, or heading names to extract.")
+    parser.add_argument("--mode", choices=["extract", "outline"], default="extract", help="Output mode: extract (full blocks) or outline (signatures + line spans).")
 
 def main():
     mcp_main(

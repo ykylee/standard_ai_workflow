@@ -119,6 +119,70 @@ async def fetch_data():
         finally:
             os.remove(err_path)
 
+    def test_python_outline_mode(self):
+        result = invoke_read_only_tool(
+            tool_name="smart_context_reader",
+            payload={"file_path": self.test_file_path, "mode": "outline"},
+            tool_version="1.0.0",
+        )
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(len(result["extracted_content"]), 5)
+        self.assertTrue(any("def calculate_total" in item and "return a + b" not in item for item in result["extracted_content"]))
+
+    def test_go_outline_and_extract(self):
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".go", delete=False) as f:
+            f.write("package demo\n\ntype Server struct {\n\tPort int\n}\n\nfunc (s *Server) Start() error {\n\treturn nil\n}\n")
+            go_path = f.name
+        try:
+            outline = invoke_read_only_tool(
+                tool_name="smart_context_reader",
+                payload={"file_path": go_path, "mode": "outline"},
+                tool_version="1.0.0",
+            )
+            self.assertEqual(outline["status"], "ok")
+            self.assertEqual(len(outline["extracted_content"]), 2)
+            self.assertIn("[type]", outline["extracted_content"][0])
+            self.assertIn("[func]", outline["extracted_content"][1])
+
+            extract = invoke_read_only_tool(
+                tool_name="smart_context_reader",
+                payload={"file_path": go_path, "symbols": ["Start"]},
+                tool_version="1.0.0",
+            )
+            self.assertEqual(extract["status"], "ok")
+            self.assertEqual(len(extract["extracted_content"]), 1)
+            self.assertIn("return nil", extract["extracted_content"][0])
+        finally:
+            os.remove(go_path)
+
+    def test_js_and_markdown_outline(self):
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".js", delete=False) as jf:
+            jf.write("export function greet(name) {\n  return name;\n}\n")
+            js_path = jf.name
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".md", delete=False) as mf:
+            mf.write("# Title\nintro\n## Section A\nbody\n")
+            md_path = mf.name
+        try:
+            jr = invoke_read_only_tool(
+                tool_name="smart_context_reader",
+                payload={"file_path": js_path, "mode": "outline"},
+                tool_version="1.0.0",
+            )
+            self.assertEqual(jr["status"], "ok")
+            self.assertIn("greet", jr["extracted_content"][0])
+
+            mr = invoke_read_only_tool(
+                tool_name="smart_context_reader",
+                payload={"file_path": md_path, "mode": "outline"},
+                tool_version="1.0.0",
+            )
+            self.assertEqual(mr["status"], "ok")
+            self.assertEqual(len(mr["extracted_content"]), 2)
+            self.assertIn("Section A", mr["extracted_content"][1])
+        finally:
+            os.remove(js_path)
+            os.remove(md_path)
+
 
 if __name__ == "__main__":
     unittest.main()

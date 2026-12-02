@@ -1328,16 +1328,20 @@
               "annotations": {
                 "readOnlyHint": true
               },
-              "description": "Extract specific function or class blocks from a Python file to reduce LLM context bloat.",
+              "description": "Extract specific symbol blocks or line-numbered outlines from Python/Go/JS/Markdown files.",
               "inputSchema": {
                 "additionalProperties": false,
                 "properties": {
                   "file_path": {
-                    "description": "Path to the Python file.",
+                    "description": "Path to the source or markdown file (.py, .go, .js, .mjs, .md).",
+                    "type": "string"
+                  },
+                  "mode": {
+                    "description": "Output mode: 'extract' (full blocks, default) or 'outline' (signatures and line spans).",
                     "type": "string"
                   },
                   "symbols": {
-                    "description": "List of function or class names to extract. If empty, all are extracted.",
+                    "description": "List of symbol or heading names to extract. If empty, all are returned.",
                     "items": {
                       "type": "string"
                     },
@@ -3383,16 +3387,20 @@
               "annotations": {
                 "readOnlyHint": true
               },
-              "description": "Extract specific function or class blocks from a Python file to reduce LLM context bloat.",
+              "description": "Extract specific symbol blocks or line-numbered outlines from Python/Go/JS/Markdown files.",
               "inputSchema": {
                 "additionalProperties": false,
                 "properties": {
                   "file_path": {
-                    "description": "Path to the Python file.",
+                    "description": "Path to the source or markdown file (.py, .go, .js, .mjs, .md).",
+                    "type": "string"
+                  },
+                  "mode": {
+                    "description": "Output mode: 'extract' (full blocks, default) or 'outline' (signatures and line spans).",
                     "type": "string"
                   },
                   "symbols": {
-                    "description": "List of function or class names to extract. If empty, all are extracted.",
+                    "description": "List of symbol or heading names to extract. If empty, all are returned.",
                     "items": {
                       "type": "string"
                     },
@@ -5404,16 +5412,20 @@
                 "annotations": {
                   "readOnlyHint": true
                 },
-                "description": "Extract specific function or class blocks from a Python file to reduce LLM context bloat.",
+                "description": "Extract specific symbol blocks or line-numbered outlines from Python/Go/JS/Markdown files.",
                 "inputSchema": {
                   "additionalProperties": false,
                   "properties": {
                     "file_path": {
-                      "description": "Path to the Python file.",
+                      "description": "Path to the source or markdown file (.py, .go, .js, .mjs, .md).",
+                      "type": "string"
+                    },
+                    "mode": {
+                      "description": "Output mode: 'extract' (full blocks, default) or 'outline' (signatures and line spans).",
                       "type": "string"
                     },
                     "symbols": {
-                      "description": "List of function or class names to extract. If empty, all are extracted.",
+                      "description": "List of symbol or heading names to extract. If empty, all are returned.",
                       "items": {
                         "type": "string"
                       },

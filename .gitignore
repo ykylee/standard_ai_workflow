@@ -111,3 +111,6 @@ workflow-source/.venv-build/
 
 # Go 로컬 빌드 산출물 (hub_go_spec.md §5.3 기본 WORKFLOW_HUB_BIN 경로)
 /hub-go/bin/
+
+# 허브 백그라운드 실행 PID 파일
+/hub.pid

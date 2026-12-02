@@ -4,7 +4,7 @@
 - 범위: git log 에서 추출한 release 별 Added / Changed / Fixed 항목.
 - 대상 독자: maintainer, 릴리스 매니저, 외부 consumer
 - 상태: stable (자동 생성물)
-- 최종 수정일: 2026-11-27
+- 최종 수정일: 2026-12-02
 - 관련 문서: [`./releases/`](./releases/) (release note), [`../docs/RELEASE.md`](../docs/RELEASE.md) (릴리스 절차)
 
 All notable changes to this project will be documented in this file.
@@ -12,10 +12,15 @@ All notable changes to this project will be documented in this file.
 본 파일은 `tools/release_pipeline.py changelog-gen` 으로 자동 생성됩니다 (v0.7.14+).
 수동 편집은 다음 생성 시 덮어써진다 — 형식/metadata 변경은 생성기를 고칠 것.
 
-## [Unreleased] - 2026-11-27
+## [Unreleased] - 2026-12-02
 
 ### Added
 
+- feat(mcp,hub): expose code_map, tests_for, glossary_lookup via MCP and prefer Hub/MCP over CLI (6cd164e4)
+- feat(session-end): include glossary maintenance and link verification in session close (048cace4)
+- feat(workflow): integrate glossary cross-reference pattern into bootstrap, standard rules, and doc-sync (725fcd95)
+- feat(docs,cli): add project glossary cross-reference index and wk glossary command (a6a1066c)
+- feat(workflow): add code-map, tests-for, multi-lang outline reader, and search discipline (1f4a5b5e)
 - feat(hub): entry region budget 12 KiB and 120 lines instead of 8 KB (df11ce10)
 - feat(hub): five tabs with one decision queue; bottom tab bar and approve bar for the right thumb (a9ea92a9)
 - feat(hub): shrink the standard block's tool catalog to family prefixes (standard 2.5) (2bd6e4af)
@@ -296,6 +301,14 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- chore(release): prepare 3.13.0 (7e6e3abb)
+- chore(repo): remove leftover hub.pid and pr_body.txt; ignore /hub.pid (acd851ed)
+- chore(tests): remove 11 unused WATCHES globs flagged by meta-watch (ff0a8c51)
+- chore(typing): promote workflow_kit.bootstrap_lib.* to mypy strict (1f92cf32)
+- refactor(hub-ui): split hub.js into 5 ES modules across Python and Go hubs (6632e916)
+- refactor(kit): split renderers.py and deploy_doctor.py into focused submodules (8c1a0199)
+- chore(release): keep the maturity matrix date bumped while publishing 3.12.2 (e498444e)
+- chore(release): keep the files generated while publishing 3.12.2 (f3ddf035)
 - chore(release): prepare 3.12.2 (64f87e55)
 - chore(release): keep the files generated while publishing 3.12.1 (e4a659bf)
 - chore(release): prepare 3.12.1 (3585628e)
@@ -954,6 +967,8 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- fix(hub): both hubs blank-check and trim text with Python's whitespace set (e73b04de)
+- fix(hub): project document bodies read the same on the Python and Go hubs (97bb094e)
 - fix(hub,relay): screen copy and on-screen server messages speak in 해요체 (5a7f9bd6)
 - fix(hub): rail no longer overflows wide screens; title and tab bar stay put across tabs (0afd7b9e)
 - fix(hub,relay): rescore P3 — 44px buttons, glossary on every head, current milestone label, neutral idle chip, session cap in words (42cfce7f)

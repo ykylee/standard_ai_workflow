@@ -81,6 +81,8 @@ class TestGlossary(unittest.TestCase):
                 tool_version="1.0.0",
             )
             self.assertTrue(any(p.endswith("docs/GLOSSARY.md") for p in res["impacted_documents"]))
+            glossary_hits = [p for p in res["impacted_documents"] if p.replace("\\", "/").endswith("docs/GLOSSARY.md")]
+            self.assertTrue(glossary_hits and all("\\" not in p for p in glossary_hits))
 
 
 if __name__ == "__main__":

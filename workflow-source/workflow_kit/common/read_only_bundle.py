@@ -158,7 +158,7 @@ def suggest_impacted_docs_payload(
                     glossary_abs = cand
                     break
         if glossary_abs is not None:
-            impacted_documents.append(str(glossary_abs))
+            impacted_documents.append(glossary_abs.as_posix())
             reasoning_notes.append("코드/문서 변경에 따라 용어집 교차 인덱스(`docs/GLOSSARY.md`) 정합 확인 대상으로 포함했다.")
 
     return {

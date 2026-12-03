@@ -4,7 +4,7 @@
 - 범위: `python -m workflow_kit hub …` 명령, 허브가 여는 경로(`/mcp` · `/v1/…` · 화면 · `/healthz` · `/v1/bootstrap`), SQLite/PostgreSQL 스키마, 허브 MCP 도구, 쓰기 지시 형식, 진입 파일 렌더 영역, 1.x 들여오기 매핑. 화면의 구체 디자인은 M-037, 선택 클라이언트의 명령 세부는 M-034 가 정한다.
 - 대상 독자: 구현자(M-033~M-039), workflow 설계자, 소유자 (DS 결정)
 - 상태: draft (ADR-033 accepted 2026-11-21 — M-032 design 완료, DS1~DS9 소유자 확정. 구현은 M-033~M-039)
-- 최종 수정일: 2026-11-26
+- 최종 수정일: 2026-12-03
 - 관련 문서: `./hub_postgresql_spec.md` (backend · migration · import contract), `../../docs/planning/workflow-hub-requirements-2026-11.md` (요구 R0~R16 · 실측 §16 — 아래에서 "요구 R…" · "실측 §16.n"), `../../docs/planning/workflow-hub-review-2026-11.md` (concept), `../../ai-workflow/wiki/decisions/adr-033-workflow-hub.md`, `./claim_plan_spec.md`, `./plan_workbench_spec.md`, `./compact_relay_spec.md`, `./roadmap_milestone_wbs_spec.md`, `./stable_guarantee.md`
 
 > **결정 근거는 concept · ADR-033 에, 요구와 실측은 requirements 에 있다.** 이 문서는 *계약* 만 적는다.
@@ -364,7 +364,7 @@ python -m workflow_kit hub admin   --db PATH project import --file FILE | seal -
 
 - **감지 (R14.1 · I1)** — `hub_migrate_plan()` 이 돌릴 명령을 낸다 (`hub/migrate1x.py` 의 `COMMANDS` 가 정본: 현재 · 기본 브랜치 · HEAD · `git ls-files` (추적 · 무시 파일) · 경로별 마지막 커밋(`git log --format=@%ct %H --name-only`) · 진입 파일의 kit 판 표식). 결과를 실어 다시 부르면 감지 보고(네임스페이스 · 현재 네임스페이스 · kit 판 · 종류별 수 · 하네스 흔적 · 4종 밖 하네스 · 못 돌린 명령 · **들이지 않고 저장소에 남기는 파일** `left_in_repo` (사유별 수 · 표본 — R14.2, 리허설 §16.5) · **커밋 안 된 파일** `uncommitted` (감지는 추적 파일만 본다 — 경고))와 전환 표 · 같은 ID 정본 · 하네스 안내를 내고 `MIG-NNNN` 으로 남긴다.
 - **정본 (Q1)** — 같은 ID 는 그 파일을 마지막으로 바꾼 커밋 시각이 가장 늦은 네임스페이스, 같으면 기본 브랜치, 기본 브랜치도 없으면 이름순. 근거(네임스페이스 · 커밋 · 시각 · 사유)를 계획에 싣는다. 나머지는 그 task 의 `imported_variant` 이력 — 다시 보내도 한 번.
-- **들여오기 (R14.2)** — 종류 `tasks` · `archive` · `handoff` · `roadmap` · `wiki` · `memory_index` · `checkpoint` · `guide_draft` 가운데 소유자가 고른 것만. 계획에 없는 경로 · 고르지 않은 종류의 파일은 거절. 한 파일이 여러 종류에 속할 수 있다 (현재 네임스페이스 handoff = 보관 + 콜사인 handoff). 이미 있는 것은 건너뛴다 — 묶음을 다시 보내도 같다. 응답의 `summary` 는 이번 묶음, `total` 은 누적. `final=true` 뒤에는 409.
+- **들여오기 (R14.2)** — 종류 `tasks` · `archive` · `handoff` · `roadmap` · `wiki` · `memory_index` · `checkpoint` · `guide_draft` 가운데 소유자가 고른 것만. 계획에 없는 경로 · 고르지 않은 종류의 파일은 거절. 한 파일이 여러 종류에 속할 수 있다 (현재 네임스페이스 handoff = 보관 + 콜사인 handoff). 이미 있는 것은 건너뛴다 — 묶음을 다시 보내도 같다. 응답의 `summary` 는 이번 묶음, `total` 은 누적. `final=true` 뒤에는 409. 소유자 콜사인은 직접 실행할 수 있고, agent/editor 는 선택 클라이언트의 `migrate request <MIG> <종류,…|all>` 로 action-bound 승인을 만든 뒤 계정 승인된 A2A Task ID 를 `migrate import` 에 넘긴다. action 없는 일반 `a2a send` 는 확인 응답일 뿐 실행 권한을 만들지 않는다.
 - **task 칸** — 1.x 리더(`read_task_list_field` · `read_task_affected_documents`) 그대로, `## 🧭 Plan` 절은 원문 그대로 `plan_md`, 상태는 frontmatter 우선 (`done` 도 그대로 — 1.x 에서 이미 게이트를 거쳤다). 못 읽는 파일은 `failed` 로 보고한다 (조용히 버리지 않는다). handoff 의 진행 · 막힘 · 최근 완료는 `TASK-` 줄만 들이고 나머지 줄은 `dropped_lines` 로 보고.
 - 진입 파일의 kit 생성 절 판정은 1.x `entry_diet` 의 '알려진 생성물' 해시 + `generated-from` 표식 — 손 문단만 `guide_proposal(open)` 초안이 된다 (승인된 사람이 보내도 판은 오르지 않는다).
 - 들여오기는 묶음 전송. **실제 규모의 저장소는 선택 클라이언트가 운반한다** (`hub_client.py migrate`, §7 — 리허설에서 이 저장소의 감지만 ~430KB, task 600여 개의 내용은 MB 단위라 LLM 이 도구 인자로 실을 수 없다). 작은 저장소는 에이전트가 MCP 로 실어도 된다 (요청 상한 §4.3). 원본 파일은 지우지 않고 허브는 쓰기 지시도 내지 않는다.

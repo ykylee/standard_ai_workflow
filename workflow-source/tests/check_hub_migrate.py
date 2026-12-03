@@ -503,7 +503,8 @@ def _measure(impl: str, cmd: list[str] | None) -> None:
             # 셋업이 1.x 흔적을 알린다 (테스트베드 실측: 알리지 않아 에이전트가 '1.x 흔적 없음' 으로 보고했다)
             _, sp, _ = hub.call("hub_setup_plan", {"project_id": pid, "token": tok, "harnesses": ["claude-code"],
                                                    "scan": {"files": {".gitignore": None, "CLAUDE.md": (repo / "CLAUDE.md").read_text(encoding="utf-8")}}})
-            ok5 = ok5 and (sp.get("legacy_1x") or {}).get("files") == ["CLAUDE.md"] and "migrate plan" in sp["legacy_1x"]["next"]
+            legacy_next = (sp.get("legacy_1x") or {}).get("next", "")
+            ok5 = ok5 and (sp.get("legacy_1x") or {}).get("files") == ["CLAUDE.md"] and "migrate plan" in legacy_next and "migrate request" in legacy_next and "A2A Task ID" in legacy_next
             _, sp2, _ = hub.call("hub_setup_plan", {"project_id": pid, "token": tok, "harnesses": ["claude-code"],
                                                     "scan": {"files": {".gitignore": None, "CLAUDE.md": "# 새 프로젝트\n"}}})
             ok5 = ok5 and sp2.get("legacy_1x") is None
@@ -605,9 +606,13 @@ def _measure(impl: str, cmd: list[str] | None) -> None:
             repo2 = build_repo(tmp / "c")
             reg2 = hub.call("hub_project_register", {"remote_url": "git@github.com:acme/legacy-client.git",
                                                       "display_name": "legacy-client", "callsign": "owner-c", "kind": "human"})[1]
+            agent_c = hub.call("hub_callsign_register", {"project_id": reg2["project_id"],
+                                                          "callsign": "agent-client", "kind": "agent"})[1]["token"]
+            hub.call("hub_callsign_approve", {"callsign": "agent-client"}, reg2["token"])
             (repo2 / ".workflow-hub").mkdir()
             (repo2 / ".workflow-hub" / "env").write_text(
-                f"WORKFLOW_HUB_URL={hub.base}\nWORKFLOW_HUB_TOKEN={reg2['token']}\n", encoding="utf-8")
+                f"WORKFLOW_HUB_URL={hub.base}\nWORKFLOW_HUB_PROJECT={reg2['project_id']}\n"
+                f"WORKFLOW_HUB_CALLSIGN=agent-client\nWORKFLOW_HUB_TOKEN={agent_c}\n", encoding="utf-8")
             with urllib.request.urlopen(hub.base + "/v1/bootstrap/hub_client.py", timeout=20) as r:
                 (repo2 / ".workflow-hub" / "hub_client.py").write_bytes(r.read())
             clean_env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "WORKFLOW_HUB_TOKEN", "WORKFLOW_HUB_URL")}
@@ -622,9 +627,43 @@ def _measure(impl: str, cmd: list[str] | None) -> None:
 
             c1, cplan = client("migrate", "plan")
             mig2 = cplan.get("migration_id", "")
-            c2, cimp = client("migrate", "import", mig2, "all")
+            c_identity, identity = client("bootstrap", hub.base, "--harness", "codex",
+                                          "--callsign", "requested-client", "--kind", "agent")
+            c2, denied = client("migrate", "import", mig2, "all")
+            c3, generic = client("a2a", "send", "일반 확인", "이관을 승인할까요?")
+            generic_id = ((generic.get("result") or {}).get("task") or {}).get("id", "")
+            c4, no_grant = client("migrate", "import", mig2, "all", generic_id)
+            c5, request = client("migrate", "request", mig2, "all")
+            approval_task = request.get("task_id", "")
+
+            def web(path: str, body: dict[str, Any] | None = None, cookie: str = "", token: str = "", method: str = "POST") -> tuple[int, dict[str, Any], Any]:
+                headers = {"content-type": "application/json", "origin": hub.base}
+                if cookie:
+                    headers["cookie"] = cookie
+                if token:
+                    headers["authorization"] = f"Bearer {token}"
+                req = urllib.request.Request(hub.base + path, method=method, headers=headers,
+                                             data=json.dumps(body or {}).encode() if method == "POST" else None)
+                try:
+                    with urllib.request.urlopen(req, timeout=30) as r:
+                        return r.status, json.loads(r.read()), r.headers
+                except urllib.error.HTTPError as e:
+                    return e.code, json.loads(e.read()), e.headers
+
+            enrolled, _, head = web("/api/account/enroll", {
+                "username": f"owner-client-{impl}", "display_name": "Client Owner", "password": "long-test-password-123"
+            }, token=reg2["token"])
+            cookie = head.get("set-cookie", "").split(";", 1)[0]
+            shown_status, pending, _ = web(f"/api/projects/{reg2['project_id']}/confirmations", cookie=cookie, method="GET")
+            shown = next((item for item in pending.get("requests", [])
+                          if item.get("requested_by") == "agent-client"
+                          and (item.get("action") or {}).get("params", {}).get("migration_id") == mig2), {})
+            approval_request_id = shown.get("id", "")
+            shown_action = shown.get("action") or {}
+            approved, _, _ = web(f"/api/projects/{reg2['project_id']}/confirmations/{approval_request_id}",
+                                 {"decision": "approve"}, cookie=cookie)
+            c6, cimp = client("migrate", "import", mig2, "all", approval_task)
             tasks2 = hub.call("hub_task_list", {"limit": 500}, reg2["token"])[1].get("tasks", [])
-            c3, again2 = client("migrate", "import", mig2, "all")
             cached = (repo2 / ".workflow-hub" / "cache" / f"migrate-{mig2}.json").is_file()
             # 큰 상한은 전환 두 도구에만 — 같은 300KB 본문이 다른 도구에서는 413
             big = {"scan": {"ls_tracked": {"rc": 0, "output": "\n".join(f"docs/x{i:06d}.md" for i in range(20000))},
@@ -639,16 +678,33 @@ def _measure(impl: str, cmd: list[str] | None) -> None:
                 except urllib.error.HTTPError as e:
                     return e.code
             s_big, s_other = raw_post("hub_migrate_plan", body), raw_post("hub_task_list", body)
-            ok9 = (c1 == 0 and mig2.startswith("MIG-") and cplan.get("conflicts") == 3 and cached
-                   and c2 == 0 and cimp.get("errors") == [] and cimp.get("unreadable") == []
-                   and {t["id"] for t in tasks2} == {ID1, ID2, ID3, ID4, OLD}
-                   and cimp.get("total", {}).get("archive", {}).get("imported") == 8
-                   and cimp.get("total", {}).get("plan_responses", {}).get("imported") == 1
-                   and c3 == 1 and again2.get("errors", [{}])[0].get("error_code") == "already_done"
-                   and len(body) > 256 * 1024 and s_big == 200 and s_other == 413)
-            _record("case 9 (선택 클라이언트 운반 — kit 없는 클라이언트로 plan · import, 큰 상한은 전환 도구만)", ok9,
-                    f"plan={c1}/{mig2}/{cplan.get('conflicts')} cached={cached} import={c2}/{cimp.get('errors')}/{cimp.get('total')} "
-                    f"tasks={len(tasks2)} again={c3}/{again2.get('errors')} big={len(body)}:{s_big}/{s_other}")
+            expected_kinds = sorted(row["kind"] for row in cplan.get("table", []))
+            flow = {
+                "plan": c1 == 0 and mig2.startswith("MIG-") and cplan.get("conflicts") == 3 and cached,
+                "plan_guides_request": "migrate request" in cplan.get("next", ""),
+                "bootstrap_identity_mismatch_stops": (c_identity == 1 and identity.get("status") == "callsign_mismatch"
+                                                      and identity.get("callsign") == "agent-client"
+                                                      and identity.get("requested_callsign") == "requested-client"
+                                                      and identity.get("role") == "editor" and identity.get("kind") == "agent"
+                                                      and identity.get("human_approved") is False),
+                "direct_import_denied_helpfully": c2 == 1 and denied.get("errors", [{}])[0].get("error_code") == "forbidden" and "migrate request" in denied.get("next", ""),
+                "generic_task_created": c3 == 0 and generic.get("result", {}).get("task", {}).get("status", {}).get("state") == "TASK_STATE_AUTH_REQUIRED",
+                "generic_task_has_no_grant": c4 == 1 and no_grant.get("status") == "not_approved" and "일반 a2a send" in no_grant.get("message", ""),
+                "action_request_created": c5 == 0 and approval_task.startswith("A2A-") and request.get("state") == "TASK_STATE_AUTH_REQUIRED",
+                "owner_confirmation_shows_scope": (enrolled == 200 and shown_status == 200 and shown_action.get("type") == "migrate_import"
+                                                    and shown_action.get("params", {}).get("kinds") == expected_kinds
+                                                    and set(shown_action.get("summary", {}).get("files", {})) == set(expected_kinds)),
+                "owner_approval_and_import": approved == 200 and c6 == 0 and cimp.get("errors") == [] and cimp.get("unreadable") == [],
+                "imported_expected_data": ({t["id"] for t in tasks2} == {ID1, ID2, ID3, ID4, OLD}
+                                            and cimp.get("total", {}).get("archive", {}).get("imported") == 8
+                                            and cimp.get("total", {}).get("plan_responses", {}).get("imported") == 1),
+                "large_request_limits": len(body) > 256 * 1024 and s_big == 200 and s_other == 413,
+            }
+            ok9 = all(flow.values())
+            _record("case 9 (선택 클라이언트 — generic A2A 는 권한 아님 · action-bound 로그인 승인 뒤 import)", ok9,
+                    f"flow_failed={[k for k, v in flow.items() if not v]} identity={c_identity}/{identity.get('status')} plan={c1}/{mig2}/{cplan.get('conflicts')} denied={c2}/{denied.get('errors')} generic={c3}/{c4}/{no_grant.get('status')} "
+                    f"request={c5}/{request.get('state')} shown={shown_action.get('type')} kinds={shown_action.get('params', {}).get('kinds')} "
+                    f"approve={approved} import={c6}/{cimp.get('errors')}/{cimp.get('total')} tasks={len(tasks2)} big={len(body)}:{s_big}/{s_other}")
         finally:
             hub.stop()
 

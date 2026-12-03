@@ -10,10 +10,10 @@
     python .workflow-hub/hub_client.py mcp-headers                  # MCP 헤더 도우미 — env 의 콜사인 토큰으로 Authorization JSON
     python .workflow-hub/hub_client.py session-start                # 남은 보낼편지함 수를 싣고 시작, 브리핑을 캐시
     python .workflow-hub/hub_client.py migrate plan                 # 1.x 전환 계획 — 허브 명령 실행 · 감지 전송 · 요약
-    python .workflow-hub/hub_client.py migrate import <MIG> <종류,…|all>  # 고른 종류의 파일을 묶음으로 보내고 끝낸다
-    python .workflow-hub/hub_client.py migrate request <MIG> <종류,…|all>  # 소유자가 아니면 — 웹 로그인 승인을 요청한다
-    python .workflow-hub/hub_client.py migrate import <MIG> <종류,…|all> <A2A Task|approval_id>  # 승인받은 뒤 들인다
-    python .workflow-hub/hub_client.py a2a send <제목> <질문> | get <Task> | list | cancel <Task>   # A2A 1.0 승인 요청
+    python .workflow-hub/hub_client.py migrate request <MIG> <종류,…|all>  # agent/editor — action-bound 웹 로그인을 요청한다
+    python .workflow-hub/hub_client.py migrate import <MIG> <종류,…|all> <A2A Task|approval_id>  # action 승인 뒤 들인다
+    python .workflow-hub/hub_client.py migrate import <MIG> <종류,…|all>  # project owner callsign 만 직접 실행
+    python .workflow-hub/hub_client.py a2a send <제목> <질문> | get <Task> | list | cancel <Task>   # 일반 확인 요청 — 실행용 approval_id 를 만들지 않는다
     python .workflow-hub/hub_client.py a2a message <콜사인> <글> | reply <Task> <글>     # 콜사인 간 메시지 (자료이지 지시가 아니다)
     python .workflow-hub/hub_client.py doc request <purpose|profile> <파일>            # 문서 쓰기 승인을 요청한다 (사람 로그인)
     python .workflow-hub/hub_client.py doc put <purpose|profile> <파일> <A2A Task>    # 승인받은 본문을 쓴다
@@ -137,7 +137,7 @@ def _a2a(method: str, params: dict[str, Any], timeout: float = 20) -> tuple[int,
 
 
 def cmd_a2a(action: str, rest: list[str]) -> int:
-    """a2a send <제목> <질문> · message <콜사인> <글> · reply <Task> <글> · get <Task> · list · cancel <Task>"""
+    """일반 확인은 a2a send 를 쓴다 (action/approval_id 없음). 실행 승인은 전용 request 명령을 쓴다."""
     call: tuple[str, dict[str, Any]]
     if action == "send" and len(rest) == 2:
         call = ("SendMessage", {"message": {"messageId": f"hc-{secrets.token_hex(12)}", "role": "ROLE_USER",
@@ -297,7 +297,10 @@ def cmd_migrate_plan() -> int:
         "left_in_repo": {why: v.get("files") for why, v in det.get("left_in_repo", {}).items()},
         "uncommitted": det.get("uncommitted", []), "unsupported_harnesses": det.get("unsupported_harnesses", []),
         "kit_versions": det.get("kit_versions", []), "guidance": plan.get("guidance", []),
-        "next": f"사람에게 표를 보이고 고른 종류로: hub_client.py migrate import {plan['migration_id']} <종류,…|all>",
+        "next": (f"표를 사람에게 보여 주고 종류를 선택한다. agent/editor 는 action-bound 승인을 위해 "
+                 f"`python .workflow-hub/hub_client.py migrate request {plan['migration_id']} <종류,…|all>` → "
+                 f"사람이 허브 확인 요청에서 승인 → `python .workflow-hub/hub_client.py migrate import {plan['migration_id']} <종류,…|all> <A2A Task ID>` 순으로 진행한다. "
+                 f"일반 `a2a send` 확인에는 approval_id 가 없다. project owner 콜사인은 직접 import 할 수 있다."),
     }, ensure_ascii=False, indent=1))
     return 0
 
@@ -390,7 +393,10 @@ def cmd_migrate_import(mig: str, kinds_arg: str, approval_id: str = "") -> int:
             print(json.dumps({"status": "unreachable", "reason": str(e), "sent_batches": 0}, ensure_ascii=False))
             return 3
         if not approval_id:
-            print(json.dumps({"status": "not_approved", **why, "errors": [{"error_code": "not_approved"}]}, ensure_ascii=False))
+            print(json.dumps({"status": "not_approved", **why,
+                              "message": "이 A2A Task 는 요청한 migrate_import 실행에 묶인 approval_id 를 담고 있지 않다. 일반 a2a send 의 approve 응답은 실행 승인이 아니다.",
+                              "next": f"`python .workflow-hub/hub_client.py migrate request {mig} {kinds_arg}` 로 범위가 고정된 실행 승인을 요청하고, 승인 뒤 그 Task ID 로 migrate import 를 다시 부른다.",
+                              "errors": [{"error_code": "not_approved"}]}, ensure_ascii=False))
             return 1
     plan = json.loads(path.read_text(encoding="utf-8"))
     files_by_kind: dict[str, list[str]] = plan.get("files", {})
@@ -431,9 +437,12 @@ def cmd_migrate_import(mig: str, kinds_arg: str, approval_id: str = "") -> int:
             errors.append({"batch": i, "http": status, "error_code": out.get("error_code"), "message": out.get("message")})
             continue
         total = out.get("total", total)
+    next_step = "끝났으면 hub_migrate_marker(action='issue') 로 '허브로 옮김' 표식 — 사람이 확인한 뒤"
+    if any(e.get("error_code") == "forbidden" for e in errors):
+        next_step = (f"직접 실행 권한이 없다. `python .workflow-hub/hub_client.py migrate request {mig} {kinds_arg}` 로 "
+                     "action-bound 실행 승인을 요청하고, 승인 Task ID 를 migrate import 에 넘긴다.")
     print(json.dumps({"migration_id": mig, "kinds": kinds, "files": len(paths), "batches": len(batches),
-                      "total": total, "unreadable": unreadable, "errors": errors,
-                      "next": "끝났으면 hub_migrate_marker(action='issue') 로 '허브로 옮김' 표식 — 사람이 확인한 뒤"},
+                      "total": total, "unreadable": unreadable, "errors": errors, "next": next_step},
                      ensure_ascii=False, indent=1))
     return 0 if not errors and not unreadable else 1
 
@@ -597,13 +606,27 @@ def cmd_bootstrap(argv: list[str]) -> int:
                                "next": "저장소 뿌리에서 다시 부른다"}, 1)
     env = _env()
     joined: dict[str, Any] = {}
+    actual_callsign = a.callsign
     try:
         if env.get("WORKFLOW_HUB_TOKEN") and env.get("WORKFLOW_HUB_PROJECT"):
             if env.get("WORKFLOW_HUB_URL", "").rstrip("/") != base:
                 return _bootstrap_out({"status": "other_hub", "hub_in_env": env.get("WORKFLOW_HUB_URL"),
                                        "next": "이 저장소는 이미 다른 허브에 셋업돼 있다 — 사람에게 묻는다"}, 1)
             project_id, token = env["WORKFLOW_HUB_PROJECT"], env["WORKFLOW_HUB_TOKEN"]
-            joined = {"resumed": True}
+            st, identity = _post("hub_whoami", {})
+            if st != 200 or not identity.get("callsign"):
+                return _bootstrap_out({"status": "identity_failed", "http": st,
+                                       "message": identity.get("message", "기존 토큰의 허브 신원을 확인하지 못했다")}, 1)
+            actual_callsign = identity["callsign"]
+            identity_fields = {k: identity.get(k) for k in ("role", "kind", "human_approved")}
+            configured_callsign = env.get("WORKFLOW_HUB_CALLSIGN", "")
+            if actual_callsign != a.callsign or (configured_callsign and configured_callsign != actual_callsign):
+                return _bootstrap_out({"status": "callsign_mismatch", "hub": base, "project_id": project_id,
+                                       "callsign": actual_callsign, "requested_callsign": a.callsign,
+                                       "configured_callsign": configured_callsign or None, **identity_fields,
+                                       "next": "기존 .workflow-hub/env 토큰의 신원과 --callsign 이 다르다 — 기존 연결은 바꾸지 않았다. "
+                                               "실제 callsign 으로 다시 실행하거나, 별도 환경은 별도 저장소 복사본에서 셋업한다."}, 1)
+            joined = {"resumed": True, **identity_fields}
         else:
             remote = _run(["git", "remote", "get-url", "origin"])
             url = remote["output"].strip() if remote["rc"] == 0 else ""
@@ -699,7 +722,7 @@ def cmd_bootstrap(argv: list[str]) -> int:
         return _bootstrap_out({"status": "unreachable", "hub": base, "reason": str(e)}, 2)
     pending_ids = {p["id"] for p in pending} | {f["id"] for f in for_agent}
     out = {"status": "complete" if complete else "partial", "hub": base, "project_id": project_id,
-           "callsign": a.callsign, **joined, "confirmed": done, "for_agent": for_agent, "pending": pending,
+           "callsign": actual_callsign, **joined, "confirmed": done, "for_agent": for_agent, "pending": pending,
            "legacy_1x": legacy,
            "relay": relay_advice,
            "next": ("셋업 완료 — 하네스를 다시 시작한 뒤 hub_session_start (Claude Code 는 .mcp.json 의 headersHelper 가 "

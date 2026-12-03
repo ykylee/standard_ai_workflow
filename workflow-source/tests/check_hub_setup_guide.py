@@ -112,6 +112,8 @@ def case_1_page(hub: Hub) -> None:
     problems += [f"{h} 명령 다름" for h, c in cmds.items() if f"`{c['before']}`" not in body]
     problems += [f"없는 도구 {t}" for t in guide_page.SETUP_TOOLS if t not in TOOLS]
     problems += [f"페이지에 없는 도구 {t}" for t in guide_page.SETUP_TOOLS if t not in body]
+    if "migrate request" not in body or "일반 `a2a send` 확인은 실행용 `approval_id` 를 만들지 않는다" not in body:
+        problems.append("1.x 전환의 action-bound 승인 절차 안내 없음")
     if "wfh_" in body:
         problems.append("토큰 머리")
     landing = urllib.request.urlopen(hub.base + "/", timeout=10).read().decode("utf-8")
@@ -157,7 +159,13 @@ def case_3_local(e: Env) -> tuple[str, str]:
     rc2, out2, raw2 = e.bootstrap("--harness", "claude-code", "--callsign", "yk-local", "--kind", "human")
     if rc2 != 0 or out2.get("status") != "complete" or not out2.get("resumed") or (tok and tok in raw2):
         problems.append(f"두 번째 rc={rc2} status={out2.get('status')} resumed={out2.get('resumed')} pending={out2.get('pending')}")
-    _record("case 3 (원격 없음 — 로컬 키 · 셋업 · for_agent 넘김 → 다시 불러 complete, 토큰 비노출)", not problems,
+    rc3, out3, raw3 = e.bootstrap("--harness", "claude-code", "--callsign", "yk-other", "--kind", "human")
+    if (rc3 != 1 or out3.get("status") != "callsign_mismatch" or out3.get("callsign") != "yk-local"
+            or out3.get("requested_callsign") != "yk-other" or out3.get("role") != "owner"
+            or out3.get("kind") != "human" or out3.get("human_approved") is not True
+            or (tok and tok in raw3) or e.token() != tok):
+        problems.append(f"mismatch rc={rc3} out={out3} token_preserved={e.token() == tok}")
+    _record("case 3 (원격 없음 — 셋업 · 재개 · 실제 신원/권한 확인 · 다른 callsign 은 멈춤)", not problems,
             "; ".join(problems))
     return str(out.get("project_id")), tok
 

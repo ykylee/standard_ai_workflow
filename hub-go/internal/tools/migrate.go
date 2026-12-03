@@ -464,8 +464,7 @@ func migratePlan(s *store.Store, ctx store.Ctx, rawScan any) (map[string]any, er
 		return nil, err
 	}
 	out := map[string]any{"phase": 2, "migration_id": mig, "table": table,
-		"next": "고를 종류(kinds)를 소유자에게 확인한 뒤 hub_migrate_import(migration_id, kinds, files=[{path, content}]) — " +
-			"요청 상한(256KB) 안으로 나눠 보내고 마지막에 final=true. 원본 파일은 지우지 않는다"}
+		"next": "고를 종류(kinds)를 사람에게 확인한다. project owner 콜사인은 직접 import 할 수 있다. agent/editor 는 hub_client.py migrate request <MIG> <종류,…|all> 로 실행 범위가 묶인 승인을 요청하고, 사람이 계정으로 승인한 뒤 migrate import <MIG> <종류,…|all> <A2A Task ID> 로 보낸다. 일반 a2a send 확인에는 실행용 approval_id 가 없다. 요청 상한(256KB) 안으로 나눠 보내고 마지막에 final=true. 원본 파일은 지우지 않는다"}
 	for k, v := range plan {
 		out[k] = v
 	}

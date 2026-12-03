@@ -185,9 +185,11 @@ class Setup:
         legacy_1x = {"files": legacy,
                      "migration_complete": migration_complete,
                      "entry_update_allowed": entry_update_allowed,
-                     "next": "1.x kit 흔적이 있다 — 전환은 사람이 선택 클라이언트로 한다: "
-                             "python .workflow-hub/hub_client.py migrate plan → (표를 보이고 고른 종류로) migrate import "
-                             "(hub_spec §6.6). 가져오기와 ai-workflow/HUB_MIGRATED.json 표식 커밋을 마친 뒤 셋업을 다시 실행하면 진입 안내를 갱신한다"} if legacy else None
+                     "next": "1.x kit 흔적이 있다 — 먼저 python .workflow-hub/hub_client.py migrate plan 으로 표를 확인하고 종류를 고른다. "
+                             "agent/editor 는 migrate request <MIG> <종류,…|all> → 허브 계정으로 확인 요청 승인 → "
+                             "migrate import <MIG> <종류,…|all> <A2A Task ID> 순서로 실행한다. 일반 a2a send 승인에는 실행용 "
+                             "approval_id 가 없다. project owner 콜사인만 직접 import 할 수 있다 (hub_spec §6.6). 가져오기와 "
+                             "ai-workflow/HUB_MIGRATED.json 표식 커밋 뒤 셋업을 다시 실행하면 진입 안내를 갱신한다"} if legacy else None
         relay_scan = scan.get("relay") or {"required": False}
         if not isinstance(relay_scan, dict) or set(relay_scan) - {"required", "config_present", "status"}:
             raise invalid_field("scan.relay", "{required, config_present, status} 객체")

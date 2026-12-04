@@ -27,7 +27,7 @@
           "protocolVersion": "2025-03-26",
           "serverInfo": {
             "name": "workflow_read_only_bundle",
-            "version": "3.13.3"
+            "version": "3.14.0"
           }
         }
       }
@@ -73,7 +73,7 @@
           "protocolVersion": "2025-03-26",
           "serverInfo": {
             "name": "workflow_read_only_bundle",
-            "version": "3.13.3"
+            "version": "3.14.0"
           }
         }
       }
@@ -2343,7 +2343,7 @@
           },
           "content": [
             {
-              "text": "{\"candidates\": [\"workflow-source/core/global_workflow_standard.md\", \"workflow-source/examples/acme_delivery_platform/backlog/2026-04-18.md\"], \"latest_backlog_path\": \"workflow-source/examples/acme_delivery_platform/backlog/2026-04-18.md\", \"status\": \"ok\", \"tool_version\": \"3.13.3\", \"warnings\": []}",
+              "text": "{\"candidates\": [\"workflow-source/core/global_workflow_standard.md\", \"workflow-source/examples/acme_delivery_platform/backlog/2026-04-18.md\"], \"latest_backlog_path\": \"workflow-source/examples/acme_delivery_platform/backlog/2026-04-18.md\", \"status\": \"ok\", \"tool_version\": \"3.14.0\", \"warnings\": []}",
               "type": "text"
             }
           ],
@@ -2354,7 +2354,7 @@
             ],
             "latest_backlog_path": "workflow-source/examples/acme_delivery_platform/backlog/2026-04-18.md",
             "status": "ok",
-            "tool_version": "3.13.3",
+            "tool_version": "3.14.0",
             "warnings": []
           }
         }
@@ -2386,7 +2386,7 @@
               "tool": "check_doc_metadata"
             },
             "status": "error",
-            "tool_version": "3.13.3",
+            "tool_version": "3.14.0",
             "warnings": [
               "`doc_dir_path` field 는 필수다."
             ]
@@ -2495,7 +2495,7 @@
           "_meta": {
             "io.modelcontextprotocol/serverInfo": {
               "name": "workflow_read_only_bundle",
-              "version": "3.13.3"
+              "version": "3.14.0"
             }
           },
           "cacheScope": "private",
@@ -2535,7 +2535,7 @@
             "descriptor_target": "mcp_tools_list_draft",
             "io.modelcontextprotocol/serverInfo": {
               "name": "workflow_read_only_bundle",
-              "version": "3.13.3"
+              "version": "3.14.0"
             },
             "tool_count": 18,
             "transport_phase": "jsonrpc_draft"
@@ -4684,14 +4684,14 @@
           "_meta": {
             "io.modelcontextprotocol/serverInfo": {
               "name": "workflow_read_only_bundle",
-              "version": "3.13.3"
+              "version": "3.14.0"
             },
             "tool": "latest_backlog",
             "transport_phase": "jsonrpc_draft"
           },
           "content": [
             {
-              "text": "{\"candidates\": [\"workflow-source/core/global_workflow_standard.md\", \"workflow-source/examples/acme_delivery_platform/backlog/2026-04-18.md\"], \"latest_backlog_path\": \"workflow-source/examples/acme_delivery_platform/backlog/2026-04-18.md\", \"status\": \"ok\", \"tool_version\": \"3.13.3\", \"warnings\": []}",
+              "text": "{\"candidates\": [\"workflow-source/core/global_workflow_standard.md\", \"workflow-source/examples/acme_delivery_platform/backlog/2026-04-18.md\"], \"latest_backlog_path\": \"workflow-source/examples/acme_delivery_platform/backlog/2026-04-18.md\", \"status\": \"ok\", \"tool_version\": \"3.14.0\", \"warnings\": []}",
               "type": "text"
             }
           ],
@@ -4703,7 +4703,7 @@
             ],
             "latest_backlog_path": "workflow-source/examples/acme_delivery_platform/backlog/2026-04-18.md",
             "status": "ok",
-            "tool_version": "3.13.3",
+            "tool_version": "3.14.0",
             "warnings": []
           }
         }
@@ -4829,7 +4829,7 @@
             "protocolVersion": "2025-03-26",
             "serverInfo": {
               "name": "workflow_read_only_bundle",
-              "version": "3.13.3"
+              "version": "3.14.0"
             }
           }
         },
@@ -6990,7 +6990,7 @@
             "protocolVersion": "2025-03-26",
             "serverInfo": {
               "name": "workflow_read_only_bundle",
-              "version": "3.13.3"
+              "version": "3.14.0"
             }
           }
         },
@@ -7009,6 +7009,6 @@
     }
   ],
   "status": "ok",
-  "tool_version": "3.13.3",
+  "tool_version": "3.14.0",
   "transport_phase": "jsonrpc_draft"
 }

@@ -212,6 +212,18 @@ func (s *Server) sessionAccount(r *http.Request, now time.Time) (*store.HubAccou
 	return s.cfg.Store.AccountBySession(cookie.Value, now)
 }
 
+func (s *Server) systemAdminPrincipal(r *http.Request, now time.Time, principal *store.Principal) (*store.Principal, error) {
+	if principal != nil && principal.Kind == "admin" {
+		return principal, nil
+	}
+	account, err := s.sessionAccount(r, now)
+	if err != nil || account == nil || !account.IsAdmin {
+		return nil, err
+	}
+	return &store.Principal{Kind: "admin", Name: account.DisplayName, AuthMode: "account",
+		AccountName: account.Username, AccountLabel: account.DisplayName}, nil
+}
+
 func (s *Server) handleAccountAdminUIAPI(w http.ResponseWriter, r *http.Request, principal *store.Principal, username string, now time.Time) {
 	if principal.Kind != "admin" {
 		writeScreenError(w, store.Forbidden(adminOnlyMessage))
@@ -442,6 +454,40 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		writeJSONResponse(w, http.StatusOK, result)
 		return
 	}
+	if len(parts) == 3 && parts[2] == "owner" && r.Method == http.MethodPost {
+		adminPrincipal, err := s.systemAdminPrincipal(r, now, principal)
+		if err != nil {
+			writeScreenError(w, err)
+			return
+		}
+		if adminPrincipal == nil {
+			writeScreenError(w, store.Forbidden("시스템 관리자만 프로젝트 소유자를 지정할 수 있어요"))
+			return
+		}
+		body, err := readScreenJSON(r)
+		if err != nil {
+			writeScreenError(w, err)
+			return
+		}
+		callsign, ok := body["callsign"].(string)
+		if !ok || callsign == "" {
+			writeScreenError(w, store.InvalidField("callsign", "콜사인이 필요해요"))
+			return
+		}
+		versionRaw, ok := body["expected_version"].(json.Number)
+		version64, parseErr := versionRaw.Int64()
+		if !ok || parseErr != nil || version64 < 0 {
+			writeScreenError(w, store.InvalidField("expected_version", "0 이상의 정수여야 해요"))
+			return
+		}
+		result, err := s.cfg.Store.TransferProjectOwner(store.Ctx{Now: now, Via: "ui", Principal: adminPrincipal}, pid, callsign, int(version64))
+		if err != nil {
+			writeScreenError(w, err)
+			return
+		}
+		writeJSONResponse(w, http.StatusOK, result)
+		return
+	}
 	if len(parts) == 3 && parts[2] == "callsigns" && r.Method == http.MethodPost {
 		body, err := readScreenJSON(r)
 		if err != nil {
@@ -473,7 +519,12 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		return
 	}
 	if len(parts) == 5 && parts[2] == "callsigns" && parts[4] == "delete" && r.Method == http.MethodPost {
-		if principal.Kind != "admin" {
+		adminPrincipal, err := s.systemAdminPrincipal(r, now, principal)
+		if err != nil {
+			writeScreenError(w, err)
+			return
+		}
+		if adminPrincipal == nil {
 			writeScreenError(w, store.Forbidden("콜사인 삭제는 허브 관리자만 해요"))
 			return
 		}
@@ -483,7 +534,7 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 			return
 		}
 		confirm, _ := body["confirm"].(string)
-		result, err := s.cfg.Store.DeleteCallsign(store.Ctx{Now: now, Via: "ui", Principal: principal}, pid, parts[3], confirm)
+		result, err := s.cfg.Store.DeleteCallsign(store.Ctx{Now: now, Via: "ui", Principal: adminPrincipal}, pid, parts[3], confirm)
 		if err != nil {
 			writeScreenError(w, err)
 			return
@@ -492,7 +543,12 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		return
 	}
 	if len(parts) == 5 && parts[2] == "callsigns" && parts[4] == "approve" && r.Method == http.MethodPost {
-		if principal.Kind != "callsign" || principal.ProjectID != pid {
+		adminPrincipal, err := s.systemAdminPrincipal(r, now, principal)
+		if err != nil {
+			writeScreenError(w, err)
+			return
+		}
+		if adminPrincipal == nil && (principal.Kind != "callsign" || principal.ProjectID != pid) {
 			writeScreenError(w, store.Forbidden("승인은 이 프로젝트의 소유자 콜사인 토큰으로만 해요"))
 			return
 		}
@@ -500,7 +556,14 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 			writeScreenError(w, err)
 			return
 		}
-		result, err := s.cfg.Store.ApproveCallsign(store.Ctx{Now: now, Via: "ui", Principal: principal}, parts[3])
+		ctxWrite := store.Ctx{Now: now, Via: "ui", Principal: principal}
+		var result map[string]any
+		if adminPrincipal != nil {
+			ctxWrite.Principal = adminPrincipal
+			result, err = s.cfg.Store.AdminApproveCallsign(ctxWrite, pid, parts[3])
+		} else {
+			result, err = s.cfg.Store.ApproveCallsign(ctxWrite, parts[3])
+		}
 		if err != nil {
 			writeScreenError(w, err)
 			return
@@ -1497,7 +1560,7 @@ func nullableString(s string) any {
 }
 
 func (s *Server) screenProjects(projectID string) ([]map[string]any, error) {
-	query := "SELECT id, display_name, owner_callsign, created_at FROM project"
+	query := "SELECT id, display_name, owner_callsign, created_at, version FROM project"
 	args := []any{}
 	if projectID != "" {
 		query += " WHERE id = ?"
@@ -1508,15 +1571,19 @@ func (s *Server) screenProjects(projectID string) ([]map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	type projectRow struct{ id, name, owner, created string }
+	type projectRow struct {
+		id, name, owner, created string
+		version                  int
+	}
 	projectRows := []projectRow{}
 	for rows.Next() {
 		var id, name, owner, created string
-		if err := rows.Scan(&id, &name, &owner, &created); err != nil {
+		var version int
+		if err := rows.Scan(&id, &name, &owner, &created, &version); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		projectRows = append(projectRows, projectRow{id: id, name: name, owner: owner, created: created})
+		projectRows = append(projectRows, projectRow{id: id, name: name, owner: owner, created: created, version: version})
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
@@ -1546,7 +1613,7 @@ func (s *Server) screenProjects(projectID string) ([]map[string]any, error) {
 			return nil, err
 		}
 		countRows.Close()
-		projects = append(projects, map[string]any{"id": project.id, "display_name": project.name, "owner_callsign": project.owner, "created_at": project.created, "task_counts": counts})
+		projects = append(projects, map[string]any{"id": project.id, "display_name": project.name, "owner_callsign": project.owner, "created_at": project.created, "version": project.version, "task_counts": counts})
 	}
 	return projects, nil
 }

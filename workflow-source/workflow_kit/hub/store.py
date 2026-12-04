@@ -222,7 +222,7 @@ class Store:
 
     def projects(self, project_id: str | None = None) -> list[dict[str, Any]]:
         """프로젝트 목록 (화면) — ``project_id`` 를 주면 그 하나로 좁힌다. status 별 task 수를 싣는다."""
-        sql = "SELECT id, display_name, owner_callsign, created_at FROM project"
+        sql = "SELECT id, display_name, owner_callsign, created_at, version FROM project"
         args: list[Any] = []
         if project_id is not None:
             sql += " WHERE id = ?"
@@ -453,6 +453,92 @@ class Store:
             self._event(conn, ctx, p.project_id, "callsign", callsign, "approve", {"human_approved": False},
                         {"human_approved": True})
         return {"callsign": callsign, "human_approved": True, "changed": True}
+
+    def admin_approve_callsign(self, ctx: Ctx, project_id: str, callsign: str) -> dict[str, Any]:
+        """시스템 관리자 콜사인 승인 — 프로젝트 소유자의 기존 승인 경로와 분리한다."""
+        p = ctx.principal
+        if p is None or p.kind != "admin":
+            raise forbidden("시스템 관리자만 프로젝트 콜사인을 승인할 수 있어요")
+        with self.write() as conn:
+            row = conn.execute(
+                "SELECT kind, human_approved FROM callsign WHERE project_id = ? AND id = ? AND revoked_at IS NULL",
+                (project_id, callsign),
+            ).fetchone()
+            if row is None:
+                raise not_found(f"콜사인이 없어요: {project_id}/{callsign}")
+            if row["kind"] != "human":
+                raise invalid_field("callsign", "agent 콜사인은 승인 대상이 아니에요")
+            if row["human_approved"]:
+                return {"project_id": project_id, "callsign": callsign, "human_approved": True, "changed": False}
+            conn.execute(
+                "UPDATE callsign SET human_approved = 1, version = version + 1 WHERE project_id = ? AND id = ?",
+                (project_id, callsign),
+            )
+            actor = f"admin:{p.account_name or p.name or 'hub'}"
+            self._event(conn, ctx, project_id, "callsign", callsign, "approve", {"human_approved": False},
+                        {"human_approved": True}, actor)
+        return {"project_id": project_id, "callsign": callsign, "human_approved": True, "changed": True}
+
+    def transfer_project_owner(self, ctx: Ctx, project_id: str, callsign: str,
+                               expected_version: int) -> dict[str, Any]:
+        """시스템 관리자만 활성·승인된 사람 콜사인으로 프로젝트 소유권을 넘긴다."""
+        p = ctx.principal
+        if p is None or p.kind != "admin":
+            raise forbidden("시스템 관리자만 프로젝트 소유자를 지정할 수 있어요")
+        with self.write() as conn:
+            project = conn.execute(
+                "SELECT owner_callsign, version FROM project WHERE id = ?", (project_id,)
+            ).fetchone()
+            if project is None:
+                raise not_found(f"프로젝트가 없어요: {project_id}")
+            if project["version"] != expected_version:
+                raise HubError(409, "version_conflict", f"version 이 달라요 — 지금 {project['version']}",
+                               {"current_version": project["version"]})
+            current = project["owner_callsign"]
+            current_row = conn.execute(
+                "SELECT role FROM callsign WHERE project_id = ? AND id = ? AND revoked_at IS NULL",
+                (project_id, current),
+            ).fetchone()
+            if current_row is None or current_row["role"] != "owner":
+                raise HubError(409, "owner_state_conflict", "현재 프로젝트 소유자 상태가 맞지 않아요 — 관리자가 확인해야 해요")
+            target = conn.execute(
+                "SELECT kind, human_approved, role FROM callsign "
+                "WHERE project_id = ? AND id = ? AND revoked_at IS NULL", (project_id, callsign)
+            ).fetchone()
+            if target is None:
+                raise not_found(f"콜사인이 없어요: {project_id}/{callsign}")
+            if target["kind"] != "human" or not target["human_approved"]:
+                raise HubError(409, "owner_requires_approved_human",
+                               "소유자는 승인된 human 콜사인이어야 해요", {"callsign": callsign})
+            if callsign == current:
+                return {"project_id": project_id, "owner_callsign": current,
+                        "version": expected_version, "changed": False}
+            changed_project = conn.execute(
+                "UPDATE project SET owner_callsign = ?, version = version + 1 WHERE id = ? AND version = ?",
+                (callsign, project_id, expected_version),
+            )
+            if changed_project.rowcount != 1:
+                raise HubError(409, "version_conflict", "프로젝트가 그 사이 바뀌었어요 — 다시 읽어요")
+            changed_old = conn.execute(
+                "UPDATE callsign SET role = 'editor', version = version + 1 WHERE project_id = ? AND id = ?",
+                (project_id, current),
+            )
+            changed_new = conn.execute(
+                "UPDATE callsign SET role = 'owner', version = version + 1 WHERE project_id = ? AND id = ?",
+                (project_id, callsign),
+            )
+            if changed_old.rowcount != 1 or changed_new.rowcount != 1:
+                raise HubError(409, "owner_state_conflict", "소유자 콜사인이 그 사이 바뀌었어요 — 다시 읽어요")
+            actor = f"admin:{p.account_name or p.name or 'hub'}"
+            self._event(conn, ctx, project_id, "project", project_id, "owner_transfer",
+                        {"owner_callsign": current, "version": expected_version},
+                        {"owner_callsign": callsign, "version": expected_version + 1}, actor)
+            self._event(conn, ctx, project_id, "callsign", current, "role_change",
+                        {"role": "owner"}, {"role": "editor"}, actor)
+            self._event(conn, ctx, project_id, "callsign", callsign, "role_change",
+                        {"role": target["role"]}, {"role": "owner"}, actor)
+        return {"project_id": project_id, "owner_callsign": callsign,
+                "previous_owner": current, "version": expected_version + 1, "changed": True}
 
     def revoke_callsign(self, ctx: Ctx, project_id: str, callsign: str) -> dict[str, Any]:
         """거두기 (요구 R4.7) — 토큰 무효 · 맡던 열린 task 의 맡은 이를 비운다."""

@@ -1,10 +1,10 @@
 # 워크플로우 허브 운영 가이드 (2.x · 3.x pilot)
 
 - 문서 목적: 2.0 워크플로우 허브를 설치하고 띄우고 지키는 법 — 사람(허브 관리자)이 읽는다
-- 범위: 설치 · SQLite/PostgreSQL 선택 · 띄우기 · 노출과 공개 주소 · 토큰 · 프로젝트 셋업 안내 · 지침 · 백업과 복원 · 판 올리기 · 허브 간 이전 · 점검
+- 범위: 설치 · SQLite/PostgreSQL 선택 · 띄우기 · 노출과 공개 주소 · 토큰 · 프로젝트 콜사인 관리 · 프로젝트 셋업 안내 · 지침 · 백업과 복원 · 판 올리기 · 허브 간 이전 · 점검
 - 대상 독자: 허브 관리자, 저장소 관리자
 - 상태: beta
-- 최종 수정일: 2026-12-02
+- 최종 수정일: 2026-12-04
 - 관련 문서: [`../workflow-source/core/hub_spec.md`](../workflow-source/core/hub_spec.md) (계약 정본), [`planning/workflow-hub-requirements-2026-11.md`](./planning/workflow-hub-requirements-2026-11.md) (요구 · 실측 §16), [`RELEASE.md`](./RELEASE.md)
 
 허브는 **프로세스 하나와 SQLite 파일 또는 PostgreSQL 데이터베이스 하나**다. SQLite는 기본·테스트 저장소이고,
@@ -86,7 +86,7 @@ Python 허브의 프로젝트 묶음 export/import도 PostgreSQL에서 동작한
 |---|---|---|---|
 | 콜사인 (`wfh_…`) | 프로젝트 등록 · 합류 때 허브가 **한 번만** 준다. 작업 환경의 `.workflow-hub/env` (600, git 제외) 에만 | 그 프로젝트의 도구 · 화면. 결정 답 · 지침 판 올리기 · 원격 묶기는 **승인된 human** 만 | `hub admin --db … callsign revoke --project <ID> --callsign <c>` |
 | 화면 공용 `web` | `hub admin --db … token issue --role web --name screen` → `hub serve … --web-token-name screen` | 토큰 없는 화면 요청이 **읽기 · 콜사인 등록** 권한으로 돈다 (기본 꺼짐) | `token revoke --name screen` — 즉시 꺼진다 |
-| `admin` | `token issue --role admin --name <이름>` | 웹 허브에서 모든 프로젝트 읽기 · 콜사인 등록 · 하네스 제보 검토 · 별도 사람 명부 관리 (MCP 승인 도구 없음) | `token revoke --name <이름>` |
+| `admin` | `token issue --role admin --name <이름>` 또는 관리자 계정 로그인 | 웹 허브에서 모든 프로젝트 읽기 · 콜사인 등록 · 승인된 사람 콜사인 검토/승인 · 승인된 사람에게 프로젝트 소유권 이전 · 하네스 제보 검토 · 별도 사람 명부 관리 (MCP 승인 도구 없음) | 토큰은 `token revoke --name <이름>`, 계정 권한은 관리자 화면에서 거둔다 |
 
 웹 화면의 **관리자 모드**는 `/ui/` 상단의 `관리자 모드` 또는 첫 화면의 `허브 전체 관리`에서 연다. 로그인 토큰은 허브 서버에 로컬로 발급한다.
 
@@ -96,6 +96,8 @@ workflow-hub admin --db <DB 경로> token issue --role admin --name <이름>
 ```
 
 발급된 토큰은 로그인한 브라우저의 해당 허브 주소에 저장된다. 토큰을 잊었거나 만료했으면 서버에서 다시 발급하고, 공유 기기에서는 사용 후 관리자 화면에서 토큰을 지운다. `web` 공용 토큰과 프로젝트 콜사인 토큰은 관리자 권한을 대신하지 않는다.
+
+관리 화면의 **프로젝트 콜사인 관리**에서 프로젝트별 승인 대기 human을 승인하고 소유자를 바꾼다. 새 소유자는 그 프로젝트의 활성화된 승인 human 콜사인이어야 한다. 이전 소유자는 편집자로 바뀌며, 권한 변경과 프로젝트 owner 갱신은 한 번에 기록된다. 일반 계정과 프로젝트 콜사인은 이 전역 관리 작업을 할 수 없다. 프로젝트 소유자의 기존 프로젝트 범위 승인 흐름은 유지된다.
 
 - `hub admin` 은 DB 파일에 직접 접근하는 **로컬 명령**이다 — 네트워크로 열지 않는다. 토큰 값은 발급 출력에서
   한 번만 보인다. DB 에는 해시만 있다.

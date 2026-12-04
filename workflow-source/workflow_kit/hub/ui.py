@@ -277,6 +277,16 @@ def build_routes(store: Store, *, clock: Callable[[], datetime], web_token_name:
         if p.kind != "admin":
             raise forbidden("허브 관리자(admin 토큰 또는 관리자 계정)만 할 수 있어요")
 
+    def _system_admin(request: Request, p: Principal, now: datetime) -> Principal | None:
+        """프로젝트 경로에서 연결 콜사인으로 좁혀진 관리자 계정도 전역 관리 권한을 유지한다."""
+        if p.kind == "admin":
+            return p
+        account = accounts.account(request.cookies.get("workflow_hub_session"), now)
+        if account and account.get("is_admin"):
+            return Principal(kind="admin", name=account["display_name"], auth_mode="account",
+                             account_name=account["username"])
+        return None
+
     def _actor(p: Principal) -> str:
         return f"account:{p.account_name}" if p.auth_mode == "account" else f"admin:{p.name}"
 
@@ -659,17 +669,35 @@ def build_routes(store: Store, *, clock: Callable[[], datetime], web_token_name:
     def post_approve(request: Request, p: Principal, now: datetime, _b: Any) -> dict[str, Any]:
         """사람 콜사인 승인 — ``hub_callsign_approve`` 와 같은 함수 (승인된 human 소유자만)."""
         pid = request.path_params["pid"]
+        admin = _system_admin(request, p, now)
+        if admin is not None:
+            return store.admin_approve_callsign(Ctx(now=now, via="ui", principal=admin), pid, request.path_params["cs"])
         if p.kind != "callsign" or p.project_id != pid:
             raise forbidden("승인은 이 프로젝트의 소유자 콜사인 토큰으로만 해요")
         return store.approve_callsign(Ctx(now=now, via="ui", principal=p), request.path_params["cs"])
 
+    def post_project_owner(request: Request, p: Principal, now: datetime, b: dict[str, Any]) -> dict[str, Any]:
+        """시스템 관리자 프로젝트 소유자 지정 — 현재 version 을 함께 보내 낡은 화면 쓰기를 막는다."""
+        admin = _system_admin(request, p, now)
+        if admin is None:
+            _admin_only(p)
+        callsign = b.get("callsign")
+        version = b.get("expected_version")
+        if not isinstance(callsign, str) or not callsign:
+            raise invalid_field("callsign", "콜사인이 필요해요")
+        if not isinstance(version, int) or isinstance(version, bool) or version < 0:
+            raise invalid_field("expected_version", "0 이상의 정수여야 해요")
+        return store.transfer_project_owner(Ctx(now=now, via="ui", principal=admin), request.path_params["pid"],
+                                            callsign, version)
+
     def post_callsign_delete(request: Request, p: Principal, now: datetime, b: dict[str, Any]) -> dict[str, Any]:
         """콜사인 삭제 — 허브 관리자만, 활동 없는 콜사인만. ``confirm`` 은 콜사인 이름."""
         pid = request.path_params["pid"]
-        if p.kind != "admin":
+        admin = _system_admin(request, p, now)
+        if admin is None:
             raise forbidden("콜사인 삭제는 허브 관리자만 해요")
-        scope(p, pid)
-        return store.delete_callsign(Ctx(now=now, via="ui", principal=p), pid, request.path_params["cs"], str(b.get("confirm") or ""))
+        scope(admin, pid)
+        return store.delete_callsign(Ctx(now=now, via="ui", principal=admin), pid, request.path_params["cs"], str(b.get("confirm") or ""))
 
     def post_callsign(request: Request, p: Principal, now: datetime, b: dict[str, Any]) -> dict[str, Any]:
         """콜사인 등록 (R13.2a) — web · 콜사인 토큰 · admin 이 부를 수 있다. 토큰은 이 응답에서 한 번만."""
@@ -811,6 +839,7 @@ def build_routes(store: Store, *, clock: Callable[[], datetime], web_token_name:
         Route("/api/projects/{pid}/callsigns", api(post_callsign, body=True), methods=["POST"]),
         Route("/api/projects/{pid}/callsigns/{cs}", api(get_callsign), methods=["GET"]),
         Route("/api/projects/{pid}/callsigns/{cs}/approve", api(post_approve, body=True), methods=["POST"]),
+        Route("/api/projects/{pid}/owner", api(post_project_owner, body=True), methods=["POST"]),
         Route("/api/projects/{pid}/callsigns/{cs}/delete", api(post_callsign_delete, body=True), methods=["POST"]),
         Route("/api/projects/{pid}/tasks/{tid}/responses", api(post_response, body=True), methods=["POST"]),
         Route("/api/projects/{pid}/roadmap", api(get_roadmap), methods=["GET"]),

@@ -1,10 +1,10 @@
 # 워크플로우 허브 스펙 (2.0)
 
 - 문서 목적: 2.0.0 워크플로우 허브의 kit 계약 — 프로세스 · 모듈 · DB 스키마와 이관 · MCP 도구와 HTTP API · 흐름(부트스트랩 · 세션 시작 · 세션 끝 · compact · 지침 렌더링 · 1.x 전환) · 검증 — 을 정의한다.
-- 범위: `python -m workflow_kit hub …` 명령, 허브가 여는 경로(`/mcp` · `/v1/…` · 화면 · `/healthz` · `/v1/bootstrap`), SQLite/PostgreSQL 스키마, 허브 MCP 도구, 쓰기 지시 형식, 진입 파일 렌더 영역, 1.x 들여오기 매핑. 화면의 구체 디자인은 M-037, 선택 클라이언트의 명령 세부는 M-034 가 정한다.
+- 범위: `python -m workflow_kit hub …` 명령, 허브가 여는 경로(`/mcp` · `/v1/…` · 화면 · `/healthz` · `/v1/bootstrap`), SQLite/PostgreSQL 스키마, 허브 MCP 도구, 쓰기 지시 형식, 진입 파일 렌더 영역, 1.x 들여오기 매핑. 기본 화면 설계는 M-037, 시스템 관리자 콜사인 관리는 M-063, 선택 클라이언트의 명령 세부는 M-034 가 정한다.
 - 대상 독자: 구현자(M-033~M-039), workflow 설계자, 소유자 (DS 결정)
 - 상태: draft (ADR-033 accepted 2026-11-21 — M-032 design 완료, DS1~DS9 소유자 확정. 구현은 M-033~M-039)
-- 최종 수정일: 2026-12-03
+- 최종 수정일: 2026-12-04
 - 관련 문서: `./hub_postgresql_spec.md` (backend · migration · import contract), `../../docs/planning/workflow-hub-requirements-2026-11.md` (요구 R0~R16 · 실측 §16 — 아래에서 "요구 R…" · "실측 §16.n"), `../../docs/planning/workflow-hub-review-2026-11.md` (concept), `../../ai-workflow/wiki/decisions/adr-033-workflow-hub.md`, `./claim_plan_spec.md`, `./plan_workbench_spec.md`, `./compact_relay_spec.md`, `./roadmap_milestone_wbs_spec.md`, `./stable_guarantee.md`
 
 > **결정 근거는 concept · ADR-033 에, 요구와 실측은 requirements 에 있다.** 이 문서는 *계약* 만 적는다.
@@ -256,12 +256,14 @@ python -m workflow_kit hub admin   --db PATH project import --file FILE | seal -
 | `GET /ui/` · `/ui/hub.js` · `/ui/hub.css` · `/ui/favicon.svg` | 정적 화면 (`hub/static/`) — hash 길(`#/p/<id>` · `#/p/<id>/t/<task>` · `#/p/<id>/events`), DOM 은 textContent 로만 |
 | `GET /api/session` | 이 요청의 주체 (`kind` · 콜사인 · `can_answer`) · 공용 토큰 켜짐 여부 |
 | `POST /api/account/enroll` · `/login` · `/link` · `/logout` | 승인된 human 콜사인으로 첫 등록 · 계정 로그인 · 추가 프로젝트 콜사인 연결 · 세션 폐기. JSON + Origin 검사 |
-| `GET /api/projects` | 프로젝트 목록 + status 별 task 수 — 콜사인 토큰은 자기 프로젝트 하나 |
-| `GET /api/projects/{id}/callsigns` | 콜사인 표 (WBS-37.2) — 콜사인마다 종류 · 승인 · 역할 · 마지막 활동(`last_seen_at`) · 받은 지침 판과 `guide_state` (`current` / `stale` / `never` — 허브 판은 세션 시작과 같은 `render.guide_version`) · 클라이언트 판(`client_version_seen`) · 셋업 끝 여부 · 보관(거둔 콜사인) · handoff 시각 · **맡은 열린 task 와 진행 한 줄** ('지금 누가 무엇을', R5.7) |
+| `GET /api/projects` | 프로젝트 목록 + status 별 task 수 · 프로젝트 version — 콜사인 토큰은 자기 프로젝트 하나, 시스템 admin 은 전체 |
+| `GET /api/projects/{id}/callsigns` | 콜사인 표 (WBS-37.2) — 콜사인마다 종류 · 승인 · 역할 · 마지막 활동(`last_seen_at`) · 받은 지침 판과 `guide_state` (`current` / `stale` / `never` — 허브 판은 세션 시작과 같은 `render.guide_version`) · 클라이언트 판(`client_version_seen`) · 셋업 끝 여부 · 보관(거둔 콜사인) · handoff 시각 · **맡은 열린 task 와 진행 한 줄** ('지금 누가 무엇을', R5.7). 시스템 admin 은 모든 프로젝트를 조회한다 |
 | `GET /api/projects/{id}/callsigns/{cs}` | 표의 줄 + 그 콜사인의 handoff 칸 · version (읽기는 프로젝트 안 누구나 — G3) |
 | `GET /api/projects/{id}/guide` · `POST …/guide` · `POST …/guide/proposals/{gid}` | 지침 (WBS-37.3) — 지금 판 · 본문 · 판 이력 · 제안(지금 판 대비가 아니라 **기준 판 대비** unified diff · `stale`) · `can_decide` · `can_propose`. 쓰기는 `hub_guide_propose` · `hub_guide_decide` 와 같은 함수, 콜사인 토큰만 (web 403) |
 | `GET /api/projects/{id}/wiki` · `/wiki/page?path=` · `/knowledge/ref?ref=` · `/dcr[/{id}]` | 프로젝트 지식 화면 — 목록은 위키 페이지, `q` 검색은 Git 문서/ADR · Wiki · DCR · Memory Index를 provenance와 함께 찾고 ref로 연다. DCR 목록·상세는 감사 timeline 및 ADR 링크를 보인다. 모두 프로젝트 범위 읽기 함수다 |
-| `POST /api/projects/{id}/callsigns/{cs}/approve` | 사람 콜사인 승인 (`hub_callsign_approve` 와 같은 함수 — 승인된 `human` 소유자만, 그 밖 403) |
+| `POST /api/projects/{id}/callsigns/{cs}/approve` | 사람 콜사인 승인 — 승인된 프로젝트 `human` 소유자 또는 시스템 전체 admin. admin 동작은 `admin:<계정>` 감사 주체로 기록한다 |
+| `POST /api/projects/{id}/owner` | 시스템 admin 전용 소유자 이전 `{callsign, expected_version}` — 활성·승인된 human 콜사인만 허용, 현재 소유자는 editor 로 바꾸고 프로젝트 owner · 양쪽 역할 · 감사 이벤트를 한 트랜잭션으로 기록한다. 오래된 version 은 409 |
+| `POST /api/projects/{id}/callsigns/{cs}/delete` | 시스템 admin 전용 콜사인 삭제 — 소유자이거나 등록·셋업 외 활동이 있으면 거절한다 |
 | `GET /api/projects/{id}` · `/tasks` · `/tasks/{task}` · `/events` · `/roadmap` · `/orchestration` | 프로젝트(요약 KPI `summary` 포함) · task 목록(`status` · `roadmap=linked|unlinked` · `milestone` · `wbs` · `category_level_1..3` · `limit` · `offset`, 최근 순, 필터 뒤 `total`·`facets`) · task 상세(계획 원문 · 주장 · 결정 상태 · 열린 결정 · 린트 · 그 task 의 이력 · 커밋) · 프로젝트 이력 · 로드맵 파생 상태 · 2.1 오케스트레이션 현황(세션 5상태·unknown · 배정 · 미전달 · 세션 요청 · 중계 호스트). 목록은 필터/페이지를 URL에 보존하고 표/카드 보기를 제공한다 (M-061) |
 | `POST /api/projects/{id}/orchestration/halt` · `/lease` · `/approvals/{rid}` · `/relays/invite` · `/relays/{hid}/revoke` | 2.1 오케스트레이션 제어(소유자 콜사인 토큰만, `application/json`, `hub/orchestration.py` · `hub/relay.py` 와 같은 함수) |
 | `GET · POST /api/projects/{id}/ideas` · `GET · POST /api/projects/{id}/ideas/{iid}` | 아이디어 목록 · 적기 · 줄기 · 처리(`action` = `ask` · `keep` · `close` · `adopt`, `expected_version` 필수). 쓰기는 계정으로 로그인한 승인된 사람만. `adopt` 는 WBS 게이트를 거친 task 생성과 한 트랜잭션. |
@@ -269,7 +271,7 @@ python -m workflow_kit hub admin   --db PATH project import --file FILE | seal -
 | `POST /api/projects/{id}/callsigns` | 콜사인 등록 (`hub_callsign_register` 와 같은 함수) — 토큰은 이 응답에서 한 번만 |
 | `POST /api/projects/{id}/tasks/{task}/responses` | 결정 답 `{plan_digest, values{D: v}, opened{D: bool}, comments{대상: 글}}` → 허브가 response/1 본문을 **응답자 = 이 콜사인 · `client: hub-ui`** 로 만들어 `hub_plan_respond` 와 같은 함수에 넘긴다. 지문이 다르면 `version_conflict` 409, 선택지 밖 값은 `invalid_field` 400, 받은 시각은 같은 응답자의 앞선 응답보다 늦게 (워크벤치 §6-6 과 같은 단조 규칙) |
 
-**주체** — 머리 토큰이 있으면 그 토큰(틀리면 401), 없으면 유효한 허브 계정 쿠키를 확인하고 요청 프로젝트에 연결된 사람 콜사인 권한으로 좁힌다. 계정도 없으면 `--web-token-name` 이 켠 공용 `web` 토큰(매 요청 확인 — 거두면 즉시 401), 셋 다 없으면 401. 읽기는 권한 확인 뒤 한 프로젝트로 좁힌 `viewer` 주체로 store 의 읽기 함수를 부른다 — `viewer` 는 도구 입구가 받지 않는다. 콜사인 토큰은 자기 프로젝트만 읽고 계정은 연결된 프로젝트만 읽는다(남의 프로젝트 403). 쓰기는 해당 프로젝트의 사람 콜사인 권한으로 판정한다.
+**주체** — 머리 토큰이 있으면 그 토큰(틀리면 401), 없으면 유효한 허브 계정 쿠키를 확인하고 요청 프로젝트에 연결된 사람 콜사인 권한으로 좁힌다. 시스템 admin 계정은 전역 관리 주체로 남는다. 계정도 없으면 `--web-token-name` 이 켠 공용 `web` 토큰(매 요청 확인 — 거두면 즉시 401), 셋 다 없으면 401. 읽기는 권한 확인 뒤 한 프로젝트로 좁힌 `viewer` 주체로 store 의 읽기 함수를 부른다 — `viewer` 는 도구 입구가 받지 않는다. 콜사인 토큰은 자기 프로젝트만 읽고 계정은 연결된 프로젝트만 읽는다(남의 프로젝트 403). 전역 승인·소유자 이전·삭제는 시스템 admin 만, 기존 프로젝트 범위 승인은 승인된 human 소유자도 할 수 있다.
 
 **위조 방지** — `/api` 쓰기는 `content-type: application/json` 만 받는다 (아니면 415). 계정 세션 쿠키가 붙은 쓰기는 추가로 정확한 `Origin` 일치가 필요하다. 로그인/등록/연결도 같은 Origin 검사를 한다.
 

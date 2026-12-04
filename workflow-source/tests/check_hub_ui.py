@@ -804,6 +804,82 @@ def case_19_account_admin(tmp: Path, impl: str, cmd: list[str] | None) -> None:
         hub.stop()
 
 
+def case_20_admin_callsigns(tmp: Path, impl: str, cmd_prefix: list[str] | None) -> None:
+    db = tmp / f"callsign-admin-{impl}.db"
+    hub = Hub(db, cmd_prefix=cmd_prefix)
+    try:
+        pid, owner = _project(hub, f"callsign-admin-{impl}")
+        other_pid, other_owner = _project(hub, f"callsign-admin-other-{impl}", "owner-other")
+        target = hub.call("hub_callsign_register", {"project_id": pid, "callsign": "new-owner", "kind": "human"})[1]["token"]
+        pending = hub.call("hub_callsign_register", {"project_id": pid, "callsign": "pending-human", "kind": "human"})[1]["token"]
+        admin_result = _admin(db, "token", "issue", "--role", "admin", "--name", f"callsign-admin-{impl}")
+        admin = json.loads(admin_result.stdout)["token"]
+
+        project_status, projects, _ = _req(hub.base, "/api/projects", token=admin)
+        listed = {p["id"]: p for p in projects.get("projects", [])}
+        board_status, _, _ = _req(hub.base, f"/api/projects/{pid}/callsigns", token=admin)
+        cross_project_owner, _, _ = _req(hub.base, f"/api/projects/{other_pid}/callsigns", token=owner)
+        non_admin_approve, _, _ = _req(hub.base, f"/api/projects/{pid}/callsigns/pending-human/approve",
+                                       token=other_owner, method="POST", body={})
+        non_admin_transfer, _, _ = _req(hub.base, f"/api/projects/{pid}/owner", token=owner, method="POST",
+                                        body={"callsign": "new-owner", "expected_version": listed.get(pid, {}).get("version", 1)})
+        unapproved_transfer, unapproved, _ = _req(hub.base, f"/api/projects/{pid}/owner", token=admin, method="POST",
+                                                  body={"callsign": "new-owner", "expected_version": listed[pid]["version"]})
+        approved_status, approved, _ = _req(hub.base, f"/api/projects/{pid}/callsigns/new-owner/approve",
+                                            token=admin, method="POST", body={})
+        pending_status, pending_approved, _ = _req(hub.base, f"/api/projects/{pid}/callsigns/pending-human/approve",
+                                                   token=admin, method="POST", body={})
+        transfer_status, transfer, _ = _req(hub.base, f"/api/projects/{pid}/owner", token=admin, method="POST",
+                                            body={"callsign": "new-owner", "expected_version": listed[pid]["version"]})
+        stale_status, stale, _ = _req(hub.base, f"/api/projects/{pid}/owner", token=admin, method="POST",
+                                      body={"callsign": "new-owner", "expected_version": listed[pid]["version"]})
+        _, updated_board, _ = _req(hub.base, f"/api/projects/{pid}/callsigns", token=admin)
+        roles = {c["id"]: c for c in updated_board["callsigns"]}
+        _, events, _ = _req(hub.base, f"/api/projects/{pid}/events?target_kind=project&target_id={pid}", token=admin)
+        owner_events = [e for e in events["events"] if e["op"] == "owner_transfer"]
+        old_owner_authority, _, _ = _req(hub.base, f"/api/projects/{pid}/callsigns/pending-human/approve",
+                                         token=owner, method="POST", body={})
+        new_owner_authority, _, _ = _req(hub.base, f"/api/projects/{pid}/callsigns/pending-human/approve",
+                                         token=target, method="POST", body={})
+        enroll_status, _, enroll_headers = _req(hub.base, "/api/account/enroll", token=target, method="POST",
+                                               body={"username": f"project-admin-{impl}", "display_name": "Project Admin",
+                                                     "password": "long-test-password-123"})
+        account_cookie = enroll_headers.get("set-cookie", "").split(";", 1)[0]
+        prefix = list(cmd_prefix) if cmd_prefix is not None else [sys.executable, "-m", "workflow_kit", "hub"]
+        grant = subprocess.run([*prefix, "admin", "--db", str(db), "account", "admin", "--username",
+                                f"project-admin-{impl}", "--grant"], capture_output=True, encoding="utf-8",
+                               env=_env(), timeout=60)
+        account_projects_status, account_projects, _ = _req(hub.base, "/api/projects", cookie=account_cookie)
+        account_transfer_status, account_transfer, _ = _req(
+            hub.base, f"/api/projects/{pid}/owner", method="POST", cookie=account_cookie,
+            body={"callsign": "pending-human", "expected_version": transfer.get("version")})
+        ok = (admin_result.returncode == 0 and project_status == board_status == 200
+              and set((pid, other_pid)).issubset(listed) and listed[pid]["version"] >= 1
+              and cross_project_owner == 403 and non_admin_approve == non_admin_transfer == 403
+              and unapproved_transfer == 409 and unapproved.get("error_code") == "owner_requires_approved_human"
+              and approved_status == pending_status == 200 and approved.get("changed") is True
+              and pending_approved.get("human_approved") is True
+              and transfer_status == 200 and transfer.get("previous_owner") == "owner-a"
+              and transfer.get("owner_callsign") == "new-owner" and transfer.get("version") == listed[pid]["version"] + 1
+              and stale_status == 409 and stale.get("error_code") == "version_conflict"
+              and roles["owner-a"]["role"] == "editor" and roles["new-owner"]["role"] == "owner"
+              and len(owner_events) == 1 and owner_events[0]["callsign"] == f"admin:callsign-admin-{impl}"
+              and old_owner_authority == 403 and new_owner_authority == 200
+              and enroll_status == 200 and grant.returncode == 0 and account_projects_status == 200
+              and account_projects["principal"]["kind"] == "admin"
+              and account_transfer_status == 200 and account_transfer.get("previous_owner") == "new-owner"
+              and account_transfer.get("owner_callsign") == "pending-human")
+        _record(f"case 20 system admin project callsign management [{impl}]", ok,
+                f"admin={admin_result.returncode} projects={project_status} board={board_status} cross={cross_project_owner} "
+                f"nonadmin={non_admin_approve}/{non_admin_transfer} unapproved={unapproved_transfer} "
+                f"approve={approved_status}/{pending_status} transfer={transfer_status}/{transfer} stale={stale_status} "
+                f"roles={roles.get('owner-a', {}).get('role')}/{roles.get('new-owner', {}).get('role')} "
+                f"actor={owner_events[0].get('callsign') if owner_events else None} old/new={old_owner_authority}/{new_owner_authority} "
+                f"account={enroll_status}/{grant.returncode}/{account_projects_status}/{account_transfer_status}")
+    finally:
+        hub.stop()
+
+
 def main() -> int:
     print("check_hub_ui")
     with tempfile.TemporaryDirectory(prefix="hub-ui-") as d:
@@ -818,6 +894,7 @@ def main() -> int:
         case_17_proxy_origin(tmp, "python", None)
         case_18_open_signup(tmp, "python", None)
         case_19_account_admin(tmp, "python", None)
+        case_20_admin_callsigns(tmp, "python", None)
         go_cmd, reason = _resolve_go_hub(tmp)
         if go_cmd is None:
             print(f"    [unmeasured] go 허브 미측정: {reason}")
@@ -825,6 +902,7 @@ def main() -> int:
             case_17_proxy_origin(tmp, "go", go_cmd)
             case_18_open_signup(tmp, "go", go_cmd)
             case_19_account_admin(tmp, "go", go_cmd)
+            case_20_admin_callsigns(tmp, "go", go_cmd)
     print(f"PASS {len(_passes)} · FAIL {len(_failures)}")
     for f in _failures:
         print(f"  FAIL {f}")

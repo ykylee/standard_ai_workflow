@@ -3,9 +3,9 @@
 - 문서 목적: Standard AI Workflow 릴리스 절차 (버전 박기 → 빌드 → 스모크 → GitHub Release attach) 를 한 자리에 정리한다.
 - 범위: 채널 정책, 사전 점검, 빌드, 로컬 smoke, GitHub Release 생성, 트러블슈팅, 회귀 표
 - 대상 독자: 저장소 maintainer (`ykylee`), 릴리스 매니저
-- 상태: beta (v3.13.3 기준 pre-release 발행 · HomeLab pilot 운영 중; 절차 자체는 v0.5.7+ 부터 정식 도입된 정책 유지)
-- 현재 package version: 3.13.3 (`workflow-source/pyproject.toml`)
-- 최종 수정일: 2026-12-02
+- 상태: beta (v3.14.0 기준 pre-release 발행 · HomeLab pilot 운영 중; 절차 자체는 v0.5.7+ 부터 정식 도입된 정책 유지)
+- 현재 package version: 3.14.0 (`workflow-source/pyproject.toml`)
+- 최종 수정일: 2026-12-04
 - 관련 문서: [README.md](https://github.com/ykylee/standard_ai_workflow/blob/main/README.md), [./PROJECT_PROFILE.md](./PROJECT_PROFILE.md), [./INSTALLATION_AND_USAGE.md](./INSTALLATION_AND_USAGE.md), [Workflow Kit Roadmap](https://github.com/ykylee/standard_ai_workflow/blob/main/workflow-source/core/workflow_kit_roadmap.md), [workflow-source/releases/](https://github.com/ykylee/standard_ai_workflow/tree/main/workflow-source/releases/)
 
 > **최종 갱신**: 2026-07-18 (회귀 표를 v0.15.15 까지 확장하고 `release_pipeline.py` 자동화 경로 반영)
@@ -72,6 +72,7 @@
 - **3.13.1**은 용어집 `doc-sync`(`suggest_impacted_docs_payload`) 경로 반환의 Windows 이식성(`as_posix()`)을 고친 pilot patch다. DB 판(22) 변경 없음.
 - **3.13.2**는 `hub.js` ES 모듈 분할 시 `hub_decide.js`에서 `focusedHash` 미선언(`ReferenceError`)이 발생하던 회귀 버그를 `appState.focusedHash`로 통합해 고치고, `hub.js`에서 관리자 계정(`principal.kind === "admin"`) 세션 복원 시 `appState.signedInAccount`가 `false`로 떨어지던 버그를 함께 고친 pilot patch다. DB 판(22) 변경 없음.
 - **3.13.3**은 허브 작업 상태·배정·리스·인박스를 세션 ID(`S-...`)에서 콜사인 중심으로 전환한 pilot patch다 — `hub_session_start` 시 동일 콜사인의 기존 세션을 자동 승계(고아 방지)하고, MCP/HTTP 도구의 `session` 인자를 선택화하며, 세션 만료/종료 시에도 콜사인의 열린 배정을 유지한다. DB 판(22) 변경 없음.
+- **3.14.0**은 시스템 전체 관리자가 모든 프로젝트의 사람 콜사인을 승인하고 활성·승인 human에게 소유권을 이전하는 pilot minor다. 이전 소유자는 editor가 되며 역할·프로젝트 owner 변경은 version 조건과 감사 이벤트를 포함해 원자적으로 처리한다. DB 판(22) 변경 없음.
 - **같은 날 두 줄을 낼 때 (2.0.0 + 1.30.0)**: 1.x 를 먼저 낸다 — 그때는 원격에 2.x 가 없어 1.30.0 이 잠시 latest 가
   된다. 이어 2.0.0 이 latest 를 가져간다. 순서를 바꾸면 1.30.0 은 처음부터 `--latest=false` 다. 어느 쪽이든 끝 상태는
   같다 — 끝난 뒤 `gh release list` 로 latest 가 2.x 인지 본다.
@@ -563,7 +564,7 @@ gh release edit "v<X>.<Y>.<Z>" --repo "$REPO" --draft=false
 
 - [릴리스 노트 디렉토리](https://github.com/ykylee/standard_ai_workflow/tree/main/workflow-source/releases/)
 - [릴리스 노트 v3.2.0](./../workflow-source/releases/Beta-v3.2.0.md)
-- [현재 릴리스 노트 v3.13.3](./../workflow-source/releases/Beta-v3.13.3.md)
+- [현재 릴리스 노트 v3.14.0](./../workflow-source/releases/Beta-v3.14.0.md)
 - [이전 릴리스 노트 v3.1.0](./../workflow-source/releases/Beta-v3.1.0.md)
 - [Python wheel 릴리스 자산 v3.2.0](https://github.com/ykylee/standard_ai_workflow/releases/tag/v3.2.0)
 - [Maturity Matrix](https://github.com/ykylee/standard_ai_workflow/blob/main/workflow-source/core/maturity_matrix.json)

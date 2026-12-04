@@ -9,6 +9,8 @@
 
 ## 검증
 
+- 누적 smoke **365/365 PASS**
+
 - `check_hub_ui`: 24/24 통과
 - `check_go_assets_sync`: 3/3 통과
 - `check_self_application.py`: 8/8 통과

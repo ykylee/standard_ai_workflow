@@ -1,11 +1,11 @@
 # Beta v3.14.0 — 시스템 전체 관리자 콜사인 관리 (2026-12-04)
 
 > 허브 pilot pre-release. Go 런타임과 Python wheel을 함께 제공한다.
-> 범위: `v3.13.3..HEAD` (5 commit)
+> 범위: `v3.13.3..HEAD` (7 commits)
 
 ## TL;DR
 
-- 1 feat / 1 fix / 2 chore / 1 docs commit
+- 1 feat / 1 fix / 4 chore / 1 docs commit
 - 누적 smoke **365/365 PASS**
 - DB 판(22) 변경 없음
 - 범위: `v3.13.3..HEAD`
@@ -23,6 +23,8 @@
 | `bb29a9d2` | fix(hub): bind migration imports to action approvals |
 | `2a9b2cf7` | docs: refresh workflow hub guidance |
 | `dded0170` | chore(release): keep the files generated while publishing 3.13.3 |
+| `bf0b6c2c` | chore(release): prepare 3.14.0 pilot |
+| `c3adae2c` | chore(release): sync 3.14.0 metadata |
 
 ## 검증
 
@@ -30,6 +32,8 @@
 - `check_hub_ui`: 24/24 통과 (Python/Go 화면 및 권한 경로)
 - `check_go_assets_sync`: 3/3 통과
 - `check_self_application.py`: 8/8 통과
+- Python/Go A2A parity: 19/19 통과
+- 설치·README·예제 버전 정합 및 MCP 생성 아티팩트 검사 통과
 
 ## Reference
 

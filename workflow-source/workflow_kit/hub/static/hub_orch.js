@@ -156,6 +156,7 @@ async function callsignCleanup(token) {
       route();
     };
     const people = r.data.callsigns.filter((c) => c.kind === "human" && c.human_approved && !c.archived);
+    const canTransfer = people.some((c) => c.id !== p.owner_callsign);
     const ownerSelect = el("select", { "aria-label": `${p.display_name} 프로젝트 새 소유자` },
       people.map((c) => el("option", { value: c.id, selected: c.id === p.owner_callsign }, `${c.id}${c.id === p.owner_callsign ? " · 현재 소유자" : ""}`)));
     const transfer = async () => {
@@ -170,7 +171,8 @@ async function callsignCleanup(token) {
     return el("div", {}, el("h3", {}, `${p.display_name} · ${p.id}`),
       el("p", { class: "meta" }, `현재 소유자 ${p.owner_callsign}`),
       el("div", { class: "row" }, el("label", {}, "소유자 지정", ownerSelect),
-        el("button", { disabled: people.length < 2, onclick: transfer }, "소유권 이전")), message,
+        el("button", { disabled: !canTransfer, onclick: transfer }, "소유권 이전")),
+      !canTransfer ? el("p", { class: "muted" }, "현재 소유자와 다른 승인된 사람 콜사인이 있어야 이전할 수 있어요.") : null, message,
       el("table", {}, el("thead", {}, el("tr", {}, ...["콜사인", "종류", "등록", "마지막 활동", "셋업", ""].map((h) => el("th", {}, h)))),
         el("tbody", {}, r.data.callsigns.map((c) => el("tr", { class: c.archived ? "archived" : "" },
           el("td", {}, c.id, c.archived ? el("span", { class: "muted" }, " (보관)") : null), el("td", {}, `${c.kind} · ${c.role}`),

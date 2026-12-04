@@ -63,6 +63,8 @@ HUB_JS = "\n".join(
 )
 if "nodes.flat(Infinity).filter((node) => node !== null && node !== undefined" not in HUB_JS:
     raise SystemExit("root render must discard null/undefined nodes before replaceChildren")
+if 'people.some((c) => c.id !== p.owner_callsign)' not in HUB_JS:
+    raise SystemExit("owner transfer must be enabled when there is an eligible human other than the current owner")
 
 _failures: list[str] = []
 _passes: list[str] = []

@@ -4,7 +4,7 @@
 - 범위: git log 에서 추출한 release 별 Added / Changed / Fixed 항목.
 - 대상 독자: maintainer, 릴리스 매니저, 외부 consumer
 - 상태: stable (자동 생성물)
-- 최종 수정일: 2026-12-02
+- 최종 수정일: 2026-12-04
 - 관련 문서: [`./releases/`](./releases/) (release note), [`../docs/RELEASE.md`](../docs/RELEASE.md) (릴리스 절차)
 
 All notable changes to this project will be documented in this file.
@@ -12,10 +12,11 @@ All notable changes to this project will be documented in this file.
 본 파일은 `tools/release_pipeline.py changelog-gen` 으로 자동 생성됩니다 (v0.7.14+).
 수동 편집은 다음 생성 시 덮어써진다 — 형식/metadata 변경은 생성기를 고칠 것.
 
-## [Unreleased] - 2026-12-02
+## [Unreleased] - 2026-12-04
 
 ### Added
 
+- feat(hub): allow system admins to manage project owners (5921e76f)
 - feat(hub): shift task and orchestration state from session ID to callsign (205e46b6)
 - feat(mcp,hub): expose code_map, tests_for, glossary_lookup via MCP and prefer Hub/MCP over CLI (6cd164e4)
 - feat(session-end): include glossary maintenance and link verification in session close (048cace4)
@@ -302,6 +303,14 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- docs(release): refresh 3.14.0 verification notes (cb1b67a9)
+- docs(release): refresh version sync stamps (373c3f9d)
+- docs(release): complete 3.14.0 notes (3992a8a6)
+- chore(release): sync 3.14.0 metadata (c3adae2c)
+- chore(release): prepare 3.14.0 pilot (bf0b6c2c)
+- chore: 워크플로우 허브로 옮김 (MIG-0008) (3829a85c)
+- docs: refresh workflow hub guidance (2a9b2cf7)
+- chore(release): keep the files generated while publishing 3.13.3 (dded0170)
 - chore(release): prepare 3.13.3 (21302e36)
 - chore(release): keep the files generated while publishing 3.13.2 (52f39fce)
 - chore(release): prepare 3.13.2 (e53ede8c)
@@ -974,6 +983,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- fix(hub): bind migration imports to action approvals (bb29a9d2)
 - fix(hub-ui): move focusedHash to appState in hub_core.js (12b54128)
 - fix(glossary): return POSIX path for GLOSSARY.md in suggest_impacted_docs_payload (7179e4c4)
 - fix(hub): both hubs blank-check and trim text with Python's whitespace set (e73b04de)

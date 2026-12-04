@@ -1,20 +1,20 @@
 # Quality Dashboard Snapshot
 
-- generated_at: `2026-12-02T06:58:58Z`
-- tool_version: `3.13.3`
+- generated_at: `2026-12-04T02:28:35Z`
+- tool_version: `3.14.0`
 - workspace_root: `/home/yklee/repos/standard_ai_workflow`
 
 ## Panel 1 — Drift Prevention Status
 
 - guard_status: `pass`
 - guard_cases: `7 / 7`
-- maturity_last_updated: `2026-12-02`
+- maturity_last_updated: `2026-12-04`
 - maturity_surface_changed_at: `2026-12-02`
 - maturity_stale: `False` (source: `maturity_surface_commit`)
 - harness_supported_count: `10`
-- head_commit_date: `2026-12-02`
+- head_commit_date: `2026-12-04`
 - last_updated_delta_days: `0`
-- silent_failing_cycles_count: `0` (측정 cycle 78건)
+- silent_failing_cycles_count: `0` (측정 cycle 79건)
 
 ## Panel 2 — Maturity Distribution
 
@@ -84,11 +84,11 @@
 
 | version | pass | total |
 |---|---|---|
+| Beta-v3.14.0 | 365 | 365 |
 | Beta-v3.13.3 | 365 | 365 |
 | Beta-v3.13.2 | 365 | 365 |
 | Beta-v3.13.1 | 365 | 365 |
 | Beta-v3.13.0 | 365 | 365 |
-| Beta-v3.12.2 | 363 | 363 |
 
 ## Panel 5 — Recent Release Cycle
 
@@ -137,10 +137,10 @@
 
 - phase_15_north_star: `utilization_3tuple (query_diversity / entries_new_30d / distinct_entries_retrieved — ADR-006 W-4; hit_rate 는 보조)`
 - entries_total: `30`
-- telemetry_events_total: `3875`
-- telemetry_total_queries: `3875`
-- telemetry_hit_count: `2100`
-- telemetry_hit_rate: `0.5419`
+- telemetry_events_total: `3876`
+- telemetry_total_queries: `3876`
+- telemetry_hit_count: `2101`
+- telemetry_hit_rate: `0.5421`
 
 ### Entries by merge_state
 
@@ -154,6 +154,6 @@
 |---|---|
 | `backlog-update` | 1250 |
 | `dispatcher` | 13 |
-| `doc-sync` | 33 |
+| `doc-sync` | 34 |
 | `session-start` | 2579 |
 

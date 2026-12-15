@@ -6,8 +6,8 @@ import {
 } from "./hub_core.js";
 import { sessionReqInfo, sessionReqDecide } from "./hub_decide.js";
 
-async function viewHarnesses() {
-  setCrumbs([{ text: "프로젝트", href: "#/" }, { text: "하네스 등록 검토" }]);
+async function viewHarnesses(status = "pending") {
+  setCrumbs([{ text: "프로젝트", href: "#/" }, { text: "하네스 제보 관리" }]);
   const token = storedAdminToken();
   // 관리자 권한이 있는 계정으로 로그인했으면 토큰 없이 쿠키 세션으로 연다 (admin 토큰과 같은 권한).
   const accountSession = token ? null : await api("session");
@@ -17,7 +17,7 @@ async function viewHarnesses() {
     const message = el("div");
     setWho(null); adminLink.textContent = "관리자 로그인";
     render(el("section", { class: "card" }, el("h1", {}, "허브 관리자 로그인"),
-      el("p", {}, "허브 관리자 토큰으로 하네스 제보를 검토하고 사람 담당자 명부를 관리해요. 관리자 권한을 받은 허브 계정으로 로그인했다면 토큰 없이 열려요."),
+      el("p", {}, "허브 관리자 토큰으로 하네스 제보와 사람 담당자 명부를 관리해요. 관리자 권한을 받은 허브 계정으로 로그인했다면 토큰 없이 열려요."),
       el("h2", {}, "관리자 토큰 발급"),
       el("p", { class: "muted" }, "토큰은 허브 서버에서 한 번 발급해요. Python 또는 Go 허브 터미널에서 실행해 주세요."),
       el("pre", {}, "Python: python -m workflow_kit hub admin --db <DB 경로> token issue --role admin --name <이름>\nGo: workflow-hub admin --db <DB 경로> token issue --role admin --name <이름>"),
@@ -37,7 +37,7 @@ async function viewHarnesses() {
     return;
   }
   const [session, reportsRes, peopleRes, registryRes, accountsRes] = await Promise.all([
-    api("session", { token }), api("harness-reports?status=pending", { token }),
+    api("session", { token }), api(`harness-reports?status=${encodeURIComponent(status)}`, { token }),
     api("harness-people", { token }), api("harness-registry", { token }), api("accounts", { token })]);
   if (session.status !== 200 || session.data.principal.kind !== "admin") {
     const invalid = session.status === 401 || session.status === 403 || session.status === 200;
@@ -62,9 +62,10 @@ async function viewHarnesses() {
     displayName.value = ""; appState.dirty = false; route();
   } }, el("label", {}, "사람 명부에 등록", displayName), el("button", { type: "submit" }, "사람 추가"), addMessage);
   const cards = (reportsRes.data.reports || []).map((report) => {
+    const isPending = report.status === "pending";
     const existing = registry.get(report.harness_id);
     const selectedIds = new Set((existing?.owners || []).map((p) => p.id));
-    const ownerSelect = el("select", { multiple: true, size: String(Math.min(6, Math.max(2, people.length))), "aria-label": "하네스 담당자 여러 명 선택" },
+    const ownerSelect = el("select", { multiple: true, size: String(Math.min(6, Math.max(2, people.length))), "aria-label": "하네스 담당자 여러 명 선택", disabled: !isPending },
       people.map((p) => el("option", { value: p.id, selected: selectedIds.has(p.id) }, `${p.display_name} · ${p.id}`)));
     const setup = report.report || {};
     const entryCandidates = setup.entry_file_candidates || [];
@@ -75,8 +76,8 @@ async function viewHarnesses() {
       entryCandidates.map((path) => el("option", { value: path }, path)));
     const configPath = el("select", { "aria-label": "MCP JSON 설정 파일" },
       configCandidates.map((path) => el("option", { value: path }, path)));
-    const setupConfirmed = el("input", { type: "checkbox", "aria-label": "셋업 프로필을 검토하고 활성화" });
-    const note = el("textarea", { maxlength: "1000", placeholder: "검토 메모 (선택)", "aria-label": "검토 메모" });
+    const setupConfirmed = el("input", { type: "checkbox", "aria-label": "셋업 프로필을 검토하고 활성화", disabled: !isPending });
+    const note = el("textarea", { maxlength: "1000", placeholder: "검토 메모 (선택)", "aria-label": "검토 메모", disabled: !isPending });
     const result = el("div");
     const decide = async (decision) => {
       const owner_ids = decision === "approve" ? [...ownerSelect.selectedOptions].map((o) => o.value) : [];
@@ -100,16 +101,22 @@ async function viewHarnesses() {
         el("label", {}, "진입 파일", entryFile), el("label", {}, "MCP JSON 경로", configPath),
         el("label", {}, setupConfirmed, "이 경로와 Streamable HTTP JSON 호환을 확인하고 셋업 지원 활성화"))
         : alertBox("warn", "자동 셋업을 승인할 정보가 모자라요 — 제보한 쪽이 다시 보내야 해요. (필요: mcp_transports 에 streamable-http, config_formats 에 mcp-http-json-v1, 후보 경로 목록 두 개)"),
-      el("label", {}, "검토 메모", note),
-      el("div", { class: "row" }, el("button", { disabled: !people.length, onclick: () => decide("approve") }, "담당자를 지정하고 등록 승인"),
-        el("button", { class: "danger", onclick: () => decide("reject") }, "거절")), result);
+      isPending ? el("label", {}, "검토 메모", note) : null,
+      !isPending ? el("p", { class: "muted" }, `처리 결과: ${report.status === "approved" ? "승인됨" : "거절됨"} · ${report.reviewed_by || "관리자"} · ${when(report.reviewed_at)}${report.decision_note ? ` · 메모: ${report.decision_note}` : ""}`) : null,
+      isPending ? el("div", { class: "row" }, el("button", { disabled: !people.length, onclick: () => decide("approve") }, "담당자를 지정하고 등록 승인"),
+        el("button", { class: "danger", onclick: () => decide("reject") }, "거절"), result) : null);
   });
+  const statusSelect = el("select", { "aria-label": "제보 상태 필터", onchange: () => { location.hash = `#/harnesses?status=${encodeURIComponent(statusSelect.value)}`; } },
+    [["pending", "대기 중"], ["approved", "승인됨"], ["rejected", "거절됨"]].map(([value, label]) => el("option", { value, selected: status === value }, label)));
   render(el("section", { class: "card" }, el("h1", {}, "허브 관리자"),
     adminNav("harnesses"),
-    el("h2", {}, "하네스 제보 검토"),
-    el("p", {}, "승인은 사람 명부에 등록된 담당자를 한 명 이상 지정해야 해요."), addPerson,
+    el("h2", {}, "하네스 제보 관리"),
+    el("p", {}, "제보를 상태별로 확인하고 대기 중인 제보를 승인하거나 거절할 수 있어요."),
+    el("div", { class: "row" }, el("label", {}, "제보 상태", statusSelect), el("span", { class: "muted" }, `조회 ${cards.length}건`)),
+    status === "pending" ? el("p", {}, "승인은 사람 명부에 등록된 담당자를 한 명 이상 지정해야 해요.") : null,
+    status === "pending" ? addPerson : null,
     token ? el("button", { class: "ghost", onclick: () => { try { localStorage.removeItem(`hub:${appState.hubHost}:admin-token`); } catch (e) { /* 저장소 없음 */ } route(); } }, "관리자 토큰 지우기") : null),
-    cards.length ? cards : el("section", { class: "card" }, el("p", { class: "muted" }, "대기 중인 제보가 없어요.")),
+    cards.length ? cards : el("section", { class: "card" }, el("p", { class: "muted" }, `${status === "pending" ? "대기 중인" : status === "approved" ? "승인된" : "거절된"} 제보가 없어요.`)),
     accountAdmins(accountsRes.data.accounts || [], token),
     await callsignCleanup(token));
 }
@@ -117,7 +124,7 @@ async function viewHarnesses() {
 function adminNav(active) {
   return el("nav", { class: "nav-links", "aria-label": "관리자 메뉴" },
     el("a", { href: "#/" }, "프로젝트"),
-    el("a", { class: active === "harnesses" ? "on" : "", href: "#/harnesses", "aria-current": active === "harnesses" ? "page" : null }, "하네스 검토"),
+    el("a", { class: active === "harnesses" ? "on" : "", href: "#/harnesses", "aria-current": active === "harnesses" ? "page" : null }, "하네스 제보 관리"),
     el("a", { class: active === "environments" ? "on" : "", href: "#/environments", "aria-current": active === "environments" ? "page" : null }, "개발 환경"));
 }
 

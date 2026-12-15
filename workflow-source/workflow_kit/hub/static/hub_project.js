@@ -30,7 +30,7 @@ async function viewProjects() {
     else errors.push(`${pid}: ${errorText(r)}`);
   }
   setWho(principal);
-  adminLink.textContent = principal?.kind === "admin" ? "관리 화면" : "관리자 모드";
+  adminLink.textContent = principal?.kind === "admin" ? "관리 화면" : "하네스 제보 관리";
   const cards = [...seen.values()].map((p) => el("a", { class: "card", href: `#/p/${encodeURIComponent(p.id)}` },
     el("h2", {}, p.display_name),
     el("div", { class: "mono muted" }, p.id),
@@ -45,7 +45,7 @@ async function viewProjects() {
           : "등록된 프로젝트가 없어요.")),
     el("section", { class: "card admin-entry" }, el("div", {}, el("h2", {}, "허브 전체 관리"),
       el("p", { class: "muted" }, "하네스 등록 제보를 검토하고 사람 담당자 명부와 계정 관리자 권한을 관리해요. 관리자 토큰이나 관리자 계정이 필요해요.")),
-      el("a", { class: "admin-entry-button", href: "#/harnesses" }, principal?.kind === "admin" ? "관리 화면 열기" : "관리자 로그인")),
+      el("a", { class: "admin-entry-button", href: "#/harnesses" }, principal?.kind === "admin" ? "하네스 제보 관리" : "관리자 로그인")),
     errors.length ? el("section", { class: "card" }, errors.map((e) => alertBox("bad", e))) : null,
     el("section", { class: "card" }, el("h2", {}, "이 브라우저에 콜사인 토큰 넣기"), tokenForm(() => route())));
 }

@@ -23,7 +23,7 @@ async function route(opts) {
   const parts = hashUrl.pathname.replace(/^\/?/, "").replace(/\/$/, "").split("/").map(decodeURIComponent);
   try {
     if (parts[0] === "harnesses") {
-      await viewHarnesses();
+      await viewHarnesses(hashUrl.searchParams.get("status") || "pending");
     } else if (parts[0] === "environments") {
       await viewEnvironments();
     } else if (parts[0] === "p" && parts[1]) {

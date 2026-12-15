@@ -5,7 +5,7 @@
 - 대상 독자: 허브 관리자, 허브를 쓰는 저장소 주인, AI 에이전트 설계자, 이 저장소 기여자
 - 상태: beta (2.0 허브 2.0.0 — 계약 보장 전)
 - 최종 수정일: 2026-12-15
-- 버전: v3.16.1 (개발 환경 관리자 승인 pilot; package: standard-ai-workflow 3.16.1, runtime `__version__` = 3.16.1, latest tag **v3.16.1**. GitHub 안정판 latest 는 **v2.1.0** 유지)
+- 버전: v3.16.2 (오케스트레이션 화면 콜사인 페어링 pilot; package: standard-ai-workflow 3.16.2, runtime `__version__` = 3.16.2, latest tag **v3.16.2**. GitHub 안정판 latest 는 **v2.1.0** 유지)
 - 관련 문서: [`docs/HUB_OPERATIONS.md`](./docs/HUB_OPERATIONS.md), [`workflow-source/core/hub_spec.md`](./workflow-source/core/hub_spec.md), [`workflow-source/core/hub_orchestration_spec.md`](./workflow-source/core/hub_orchestration_spec.md), [`docs/INSTALLATION_AND_USAGE.md`](./docs/INSTALLATION_AND_USAGE.md), [`docs/LOCAL_GATE.md`](./docs/LOCAL_GATE.md)
 
 ## 1. 한눈에

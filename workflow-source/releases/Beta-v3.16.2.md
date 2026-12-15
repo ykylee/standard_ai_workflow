@@ -11,6 +11,8 @@
 
 ## 검증
 
+누적 smoke **366/366 PASS**
+
 - `check_hub_ui.py`: 24/24 PASS
 - `check_hub_screens.py`: 145/145 PASS (Python · Go)
 - `check_relay_screen.py`: 25/25 PASS

@@ -3,7 +3,7 @@
 - 문서 목적: Hub MCP 인증을 Hub별 OS 사용자 환경 credential과 project/callsign authorization으로 분리하는 additive 계약을 정의한다.
 - 범위: DB schema, HTTP/MCP 인증·인가, credential lifecycle, 선택 클라이언트 stdio bridge, custom harness 적용과 Git 소유권 규칙.
 - 대상 독자: Python/Go Hub 구현자, bootstrap/client 구현자, caller custom harness 운영자.
-- 상태: implemented — Python/Go 구현과 적합성 검사가 반영됨 (3.15.0).
+- 상태: implemented — Python/Go 구현과 적합성 검사가 반영됨 (3.16.0).
 - 날짜: 2026-12-15.
 - 관련 문서: [`hub_spec.md`](./hub_spec.md), [`hub_postgresql_spec.md`](./hub_postgresql_spec.md), [`../../docs/architecture/ADR-008-environment-scoped-hub-mcp-auth.md`](../../docs/architecture/ADR-008-environment-scoped-hub-mcp-auth.md), [`../../docs/planning/hub-environment-auth-requirements-2026-12.md`](../../docs/planning/hub-environment-auth-requirements-2026-12.md).
 

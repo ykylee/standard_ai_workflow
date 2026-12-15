@@ -14,13 +14,14 @@
 
 ## 검증
 
+- 누적 smoke **366/366 PASS**
 - `go test ./...` 통과
 - `check_hub_environment_auth` 통과
 - `check_hub_screens`: 143/143 통과
 - `check_go_assets_sync`: 3/3 통과
 - `check_self_application.py`: 8/8 통과
 - `run_all_checks.py --changed`: 345/345 통과
-- 깨끗한 트리의 `--branch-context=all` 게이트 결과는 발행 직전 추가한다.
+- 깨끗한 트리의 `--branch-context=all` 게이트: 366/366 통과 (native · slash 각 축)
 
 DB 판은 23에서 24로 오른다. 기존 개발 환경은 승인된 상태로 유지한다.
 

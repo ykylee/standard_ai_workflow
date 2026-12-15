@@ -16,6 +16,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- feat(hub): require admin approval for environments (f023af9e)
 - feat(hub): add environment-scoped MCP authentication (9fdebbef)
 - feat(hub): allow system admins to manage project owners (5921e76f)
 - feat(hub): shift task and orchestration state from session ID to callsign (205e46b6)
@@ -304,6 +305,9 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- chore(release): align 3.16.0 generated metadata (4367db65)
+- chore(release): prepare 3.16.0 metadata (ff6b44fa)
+- chore(release): sync 3.15.0 metadata (d0b54c59)
 - chore(release): sync 3.14.1 metadata (6623445b)
 - chore(release): prepare 3.14.1 pilot (4ac3fa02)
 - chore(release): keep files generated for 3.14.0 (3d3b15e9)

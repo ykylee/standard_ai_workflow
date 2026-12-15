@@ -310,7 +310,10 @@ function messageBody(body) {
 async function viewOrchestration(pid, focus) {
   const { token, base, pr } = await projectHead(pid, "오케스트레이션");
   if (pr.status !== 200) { render(el("section", { class: "card" }, alertBox("bad", errorText(pr)))); return; }
-  const r = await api(`projects/${encodeURIComponent(pid)}/orchestration`, { token });
+  const [r, cr] = await Promise.all([
+    api(`projects/${encodeURIComponent(pid)}/orchestration`, { token }),
+    api(`projects/${encodeURIComponent(pid)}/callsigns`, { token }),
+  ]);
   if (r.status !== 200) { render(el("section", { class: "card" }, alertBox("bad", errorText(r)))); return; }
   const d = r.data;
   const canManage = d.principal && d.principal.can_manage;
@@ -529,8 +532,10 @@ async function viewOrchestration(pid, focus) {
   // 사람이 결정할 것이 먼저 — 메시지는 접어 둔다 (개요의 '중계 승인' 이 ?focus=approvals 로 이 자리로 온다).
   approvalsSection.id = "approvals";
   // 사람이 결정할 일이 먼저 — 승인 대기가 있으면 리스 제어보다 위에 (TASK-2026-11-26-claude-plex-017)
-  if (pendingReqs.length) render(headCard, approvalsSection, leaseCard, unackSection, sessionsSection, assignSection, hostsSection);
-  else render(headCard, leaseCard, approvalsSection, unackSection, sessionsSection, assignSection, hostsSection);
+  if (pendingReqs.length) render(headCard, approvalsSection, leaseCard, unackSection, sessionsSection, assignSection, hostsSection,
+    callsignSection(pid, d.principal, cr));
+  else render(headCard, leaseCard, approvalsSection, unackSection, sessionsSection, assignSection, hostsSection,
+    callsignSection(pid, d.principal, cr));
   if (focus === "approvals" && appState.focusedHash !== location.hash) { appState.focusedHash = location.hash; approvalsSection.scrollIntoView({ block: "start" }); }
 }
 

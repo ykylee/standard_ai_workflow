@@ -354,6 +354,8 @@ def overview_cases(impl: str, exe: str, tmp: Path, port: int, hub: Hub, env: dic
     _record(f"[{impl}] 개요 360px — 페이지 · 표 안쪽 모두 가로 넘침 없음", bool(w and tw) and w[1] == w[2] and tw[1] == "0", f"w={w and w.groups()} tw={tw and tw[1]}")
     # 재채점 P2 · P3 (TASK-2026-11-26-claude-plex-012)
     orch = doms["viewOrchestration"]
+    _record(f"[{impl}] 오케스트레이션 — 활성 콜사인에 환경 연결 코드 발급 단추 표시",
+            "환경 연결 코드" in orch, "콜사인 섹션 또는 pairing 단추가 렌더되지 않음")
     at_appr, at_msg = orch.find('id="approvals"'), orch.find("미확인 메시지")
     folded = re.search(r'<details class="card" data-keep="orch-unack"[^>]*>', orch)
     _record(f"[{impl}] 오케스트레이션 — 사람 승인이 메시지보다 위, 메시지는 접힘 · 세션 승인 타일은 결정 탭의 그 묶음으로",

@@ -258,12 +258,83 @@ def write_custom_harness_files(
     paths: Paths,
     context: dict[str, object],
 ) -> dict[str, str]:
-    """Generate Custom harness overlay files (v0.10.2+, neutral 진입점)."""
+    """Generate the standard entry and conflict-free caller customization layers."""
     generated: dict[str, str] = {}
     custom_skill = paths.target_root / ".workflow-kits" / "custom" / "SKILL.md"
 
     write_text(custom_skill, render_custom_skill_template(args, context), force=args.force, rel_to=paths.target_root)
     generated["custom_skill_template"] = str(custom_skill)
+
+    custom_root = paths.target_root / ".workflow-kits" / "custom"
+    standard_entry = custom_root / "standard" / "ENTRY.md"
+    write_text(
+        standard_entry,
+        f"""# Standard workflow entry (kit managed)
+
+이 파일은 standard-ai-workflow 업데이트가 관리합니다. 적용처별 지침은 `../project/INSTRUCTIONS.md`,
+이 환경에서만 필요한 지침은 `../local/INSTRUCTIONS.md` 에 작성하세요.
+
+## Load order
+
+1. `ENTRY.md` (this file)
+2. `../project/INSTRUCTIONS.md` (tracked, project-owned)
+3. `../local/INSTRUCTIONS.md` (ignored, machine-only)
+
+프로젝트와 로컬 지침은 이 순서로 함께 읽고 적용합니다. 프로젝트 지침은 표준 규칙을
+구체화하고, 로컬 지침은 해당 환경의 경로·도구 설정을 보탭니다. 충돌 시 안전하고
+더 제한적인 규칙을 따르며, 프로젝트 전체에 영향을 주는 변경은 project 파일에 둡니다.
+
+## Harness integration
+
+자체 하네스의 system prompt 또는 instruction loader 에 위 파일을 순서대로 추가하세요.
+경로는 저장소 루트 기준 상대경로입니다. 하네스별 자동 로딩 파일을 이 디렉터리에
+생성하지 마세요. bootstrap 업데이트와 적용처의 Git 변경이 분리됩니다.
+
+`../SKILL.md` 는 구버전 호환 참조 파일입니다. 새 연결은 이 파일을 사용하세요.
+""",
+        force=args.force,
+        rel_to=paths.target_root,
+    )
+    generated["custom_standard_entry"] = str(standard_entry)
+
+    project_instructions = custom_root / "project" / "INSTRUCTIONS.md"
+    write_text(
+        project_instructions,
+        """# Project custom harness instructions
+
+이 파일은 적용처 저장소가 소유합니다. bootstrap/update 는 기존 내용을 덮어쓰지 않습니다.
+팀 공통 규칙, 하네스 사용 방법, 저장소별 금지/필수 조건을 여기에 작성하세요.
+
+## Project rules
+
+- TODO: 프로젝트 고유 규칙을 작성하세요.
+
+## Harness wiring
+
+`../standard/ENTRY.md` 다음에 이 파일과 `../local/INSTRUCTIONS.md` 를 읽도록 연결하세요.
+""",
+        force=args.force,
+        rel_to=paths.target_root,
+    )
+    generated["custom_project_instructions"] = str(project_instructions)
+
+    local_root = custom_root / "local"
+    local_root.mkdir(parents=True, exist_ok=True)
+    local_ignore = local_root / ".gitignore"
+    write_text(local_ignore, "*\n!.gitignore\n", force=args.force, rel_to=paths.target_root)
+    generated["custom_local_gitignore"] = str(local_ignore)
+    local_instructions = local_root / "INSTRUCTIONS.md"
+    write_text(
+        local_instructions,
+        """# Local custom harness instructions
+
+이 파일은 현재 개발 환경 전용이며 Git 에 포함되지 않습니다. 사용자별 경로, 로컬 도구
+호출 방식 등 비밀이 아닌 환경 메모를 작성하세요. 토큰·비밀번호·개인 키는 여기에 두지 마세요.
+""",
+        force=args.force,
+        rel_to=paths.target_root,
+    )
+    generated["custom_local_instructions"] = str(local_instructions)
 
     return generated
 

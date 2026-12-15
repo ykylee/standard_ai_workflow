@@ -39,6 +39,8 @@ SOURCE_ROOT = REPO_ROOT / "workflow-source"
 #: 예외를 목록으로 두는 이유: 규칙을 느슨하게 풀면 A안 29개가 조용히 흐트러진다.
 DISPATCHER_EXCEPTIONS: dict[str, str] = {
     "wk": "workflow_kit.workflow_kit_cli:wk_main",
+    "workflow-hub-environment": "workflow_kit.hub.client.environment_cli:main",
+    "workflow-hub-mcp-bridge": "workflow_kit.hub.client.mcp_stdio:main",
 }
 
 

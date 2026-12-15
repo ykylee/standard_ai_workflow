@@ -18,7 +18,7 @@ import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +33,7 @@ from workflow_kit.hub.errors import (
 )
 
 CALLSIGN_PATTERN = re.compile(r"^[a-z][a-z0-9-]{1,30}[a-z0-9]$")
+ENVIRONMENT_CREDENTIAL_ROTATION_GRACE = timedelta(minutes=10)
 RESERVED_CALLSIGNS = frozenset({"hub"})
 TOKEN_PREFIX = "wfh_"
 #: 토큰 모양 — 기록에 실리면 거절한다 (hub_spec §1-4, 요구 R0.5).
@@ -74,6 +75,8 @@ class Principal:
     #: 화면에서 계정 로그인으로 왔으면 ``account`` — 실행 승인은 이 값을 본다 (토큰은 사람이 봤다는 증거가 아니다).
     auth_mode: str | None = None
     account_name: str | None = None
+    environment_id: str | None = None
+    environment_credential_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -147,13 +150,122 @@ class Store:
     def _event(conn: sqlite3.Connection, ctx: Ctx, project_id: str | None, target_kind: str, target_id: str,
                op: str, before: Any, after: Any, callsign: str | None = None) -> None:
         who = callsign if callsign is not None else (ctx.principal.callsign if ctx.principal else None)
+        environment_id = ctx.principal.environment_id if ctx.principal else None
         conn.execute(
-            "INSERT INTO event (project_id, at, callsign, target_kind, target_id, op, before_json, after_json, via, client_version) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO event (project_id, at, callsign, target_kind, target_id, op, before_json, after_json, via, client_version, environment_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (project_id, _iso(ctx.now), who, target_kind, target_id, op,
              None if before is None else _json(before), None if after is None else _json(after),
-             ctx.via, ctx.client_version),
+             ctx.via, ctx.client_version, environment_id),
         )
+
+    def ensure_hub_id(self) -> str:
+        """Return a stable, non-secret identity for this Hub database."""
+        with self.write() as conn:
+            row = conn.execute("SELECT value FROM meta WHERE key='hub_id'").fetchone()
+            if row and row["value"]:
+                return str(row["value"])
+            hub_id = "HUB-" + secrets.token_hex(16)
+            conn.execute("INSERT INTO meta (key,value) VALUES ('hub_id',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                         (hub_id,))
+            return hub_id
+
+    def register_environment(self, name: str, host_label: str, client_label: str, now: datetime) -> dict[str, Any]:
+        """Create an unbound Hub environment and return its bearer credential exactly once."""
+        name = name.strip()
+        if not 1 <= len(name) <= 100:
+            raise invalid_field("name", "1~100자")
+        if len(host_label) > 100 or len(client_label) > 100:
+            raise invalid_field("label", "각각 100자 이하")
+        env_id = "ENV-" + secrets.token_hex(12)
+        cred_id = "ECR-" + secrets.token_hex(12)
+        token = new_token()
+        with self.write() as conn:
+            conn.execute("INSERT INTO hub_environment (id,name,host_label,client_label,created_at) VALUES (?,?,?,?,?)",
+                         (env_id, name, host_label, client_label, _iso(now)))
+            conn.execute("INSERT INTO hub_environment_credential (id,environment_id,token_hash,created_at) VALUES (?,?,?,?)",
+                         (cred_id, env_id, hash_token(token), _iso(now)))
+            ctx = Ctx(now=now, via="environment_register", principal=Principal(kind="environment", environment_id=env_id))
+            self._event(conn, ctx, None, "environment", env_id, "register", None,
+                        {"name": name, "host_label": host_label, "client_label": client_label})
+        return {"hub_id": self.ensure_hub_id(), "environment_id": env_id, "token": token}
+
+    def environment_pairing_create(self, ctx: Ctx, callsign: str, ttl_s: int = 900) -> dict[str, Any]:
+        p = self._need_callsign(ctx)
+        if p.role != "owner" or p.callsign_kind != "human" or not p.human_approved:
+            raise forbidden("환경 연결 코드는 승인된 human owner만 만들 수 있어요")
+        if not 60 <= ttl_s <= 3600:
+            raise invalid_field("ttl_s", "60~3600초")
+        code = "wfp_" + secrets.token_urlsafe(24)
+        pairing_id = "EP-" + secrets.token_hex(12)
+        with self.write() as conn:
+            recent = conn.execute(
+                "SELECT COUNT(*) FROM hub_environment_pairing WHERE project_id=? AND issued_by=? AND created_at>?",
+                (p.project_id, p.callsign, _iso(ctx.now - timedelta(hours=1))),
+            ).fetchone()[0]
+            if recent >= 10:
+                raise HubError(429, "pairing_rate_limited", "연결 코드 발급 한도에 도달했어요")
+            row = conn.execute("SELECT kind,revoked_at FROM callsign WHERE project_id=? AND id=?",
+                               (p.project_id, callsign)).fetchone()
+            if row is None or row["revoked_at"] is not None:
+                raise not_found(f"활성 콜사인이 없어요: {callsign}")
+            expiry = ctx.now + timedelta(seconds=ttl_s)
+            conn.execute("INSERT INTO hub_environment_pairing (id,code_hash,project_id,callsign,issued_by,created_at,expires_at) "
+                         "VALUES (?,?,?,?,?,?,?)",
+                         (pairing_id, hash_token(code), p.project_id, callsign, p.callsign, _iso(ctx.now), _iso(expiry)))
+            self._event(conn, ctx, p.project_id, "environment_pairing", pairing_id, "create", None,
+                        {"callsign": callsign, "expires_at": _iso(expiry)})
+        return {"pairing_id": pairing_id, "project_id": p.project_id, "callsign": callsign,
+                "expires_at": _iso(expiry), "code": code}
+
+    def environment_pair(self, ctx: Ctx, code: str) -> dict[str, Any]:
+        p = ctx.principal
+        if p is None or p.kind != "environment" or not p.environment_id:
+            raise forbidden("환경 토큰으로 연결해야 해요")
+        if not code.startswith("wfp_") or len(code) > 128:
+            raise invalid_field("code", "pairing code 형식이 아니에요")
+        with self.write() as conn:
+            pair = conn.execute("SELECT * FROM hub_environment_pairing WHERE code_hash=?", (hash_token(code),)).fetchone()
+            if pair is None or pair["revoked_at"] is not None or pair["consumed_at"] is not None:
+                raise HubError(403, "invalid_pairing_code", "연결 코드가 유효하지 않거나 이미 사용됐어요")
+            if pair["expires_at"] <= _iso(ctx.now):
+                raise HubError(403, "pairing_expired", "연결 코드가 만료됐어요")
+            authority = conn.execute(
+                "SELECT target.revoked_at AS target_revoked, issuer.revoked_at AS issuer_revoked, "
+                "issuer.human_approved AS issuer_approved, p.owner_callsign "
+                "FROM project p "
+                "JOIN callsign target ON target.project_id=p.id AND target.id=? "
+                "JOIN callsign issuer ON issuer.project_id=p.id AND issuer.id=? "
+                "WHERE p.id=?",
+                (pair["callsign"], pair["issued_by"], pair["project_id"]),
+            ).fetchone()
+            if (authority is None or authority["target_revoked"] is not None
+                    or authority["issuer_revoked"] is not None or not authority["issuer_approved"]
+                    or authority["owner_callsign"] != pair["issued_by"]):
+                raise HubError(403, "pairing_issuer_invalid",
+                               "발급자 또는 대상 콜사인의 권한이 바뀌어 연결할 수 없어요")
+            if conn.execute(
+                "SELECT 1 FROM hub_environment_grant WHERE environment_id=? AND project_id=? "
+                "AND callsign=? AND revoked_at IS NULL",
+                (p.environment_id, pair["project_id"], pair["callsign"]),
+            ).fetchone():
+                raise HubError(409, "environment_grant_exists", "이미 연결된 프로젝트 콜사인이에요")
+            conn.execute("UPDATE hub_environment_pairing SET consumed_by_environment=?,consumed_at=? "
+                         "WHERE id=? AND consumed_at IS NULL AND revoked_at IS NULL",
+                         (p.environment_id, _iso(ctx.now), pair["id"]))
+            if conn.execute("SELECT changes()").fetchone()[0] != 1:
+                raise HubError(409, "pairing_consumed", "연결 코드가 이미 사용됐어요")
+            grant_id = "EGR-" + secrets.token_hex(12)
+            conn.execute("INSERT INTO hub_environment_grant (id,environment_id,project_id,callsign,created_by,created_at) "
+                         "VALUES (?,?,?,?,?,?)",
+                         (grant_id, p.environment_id, pair["project_id"], pair["callsign"], pair["issued_by"], _iso(ctx.now)))
+            env_principal = Principal(kind="environment", project_id=pair["project_id"],
+                                      callsign=pair["callsign"], environment_id=p.environment_id)
+            audit_ctx = Ctx(now=ctx.now, via=ctx.via, principal=env_principal, client_version=ctx.client_version)
+            self._event(conn, audit_ctx, pair["project_id"], "environment_grant", grant_id, "create", None,
+                        {"environment_id": p.environment_id, "callsign": pair["callsign"]})
+        return {"grant_id": grant_id, "environment_id": p.environment_id,
+                "project_id": pair["project_id"], "callsign": pair["callsign"]}
 
     def idempotent(self, ctx: Ctx, request_id: str | None, fn: Callable[[sqlite3.Connection], dict[str, Any]]) -> dict[str, Any]:
         """``request_id`` 멱등 쓰기 (hub_spec §3.1). 콜사인 요청에만 쓴다."""
@@ -211,6 +323,143 @@ class Store:
             if hub:
                 return Principal(kind=hub["role"], name=hub["name"])
         return None
+
+    def authenticate_request(self, token: str | None, now: datetime | None = None,
+                             client_version: str | None = None, project_id: str | None = None,
+                             callsign: str | None = None) -> Principal | None:
+        """Authenticate a legacy callsign token or an environment token scoped by request headers."""
+        if not token:
+            return None
+        token_hash = hash_token(token)
+        now = now or datetime.now(timezone.utc)
+        at = _iso(now)
+        with self.read() as conn:
+            credential = conn.execute(
+                "SELECT ec.id AS credential_id, ec.environment_id, ec.revoked_at AS credential_revoked, ec.expires_at, e.revoked_at AS environment_revoked "
+                "FROM hub_environment_credential ec JOIN hub_environment e ON e.id = ec.environment_id "
+                "WHERE ec.token_hash = ?",
+                (token_hash,),
+            ).fetchone()
+            row = conn.execute(
+                "SELECT e.id AS environment_id, c.project_id, c.id AS callsign, c.kind, "
+                "c.human_approved, c.role FROM hub_environment_credential ec "
+                "JOIN hub_environment e ON e.id = ec.environment_id "
+                "JOIN hub_environment_grant g ON g.environment_id = e.id AND g.revoked_at IS NULL "
+                "JOIN callsign c ON c.project_id = g.project_id AND c.id = g.callsign AND c.revoked_at IS NULL "
+                "WHERE ec.token_hash = ? AND ec.revoked_at IS NULL AND e.revoked_at IS NULL "
+                "AND (ec.expires_at IS NULL OR ec.expires_at > ?) "
+                "AND g.project_id = ? AND g.callsign = ?",
+                (token_hash, at, project_id or "", callsign or ""),
+            ).fetchone()
+        if credential:
+            if credential["credential_revoked"] or credential["environment_revoked"] or (
+                    credential["expires_at"] is not None and credential["expires_at"] <= at):
+                raise HubError(401, "invalid_environment_credential", "환경 자격 증명이 만료되었거나 폐기됐어요")
+            if bool(project_id) != bool(callsign):
+                raise HubError(400, "identity_required", "프로젝트와 콜사인을 함께 지정해야 해요")
+            if not project_id:
+                with self.write() as conn:
+                    conn.execute("UPDATE hub_environment SET last_seen_at = ? WHERE id = ?",
+                                 (at, credential["environment_id"]))
+                return Principal(kind="environment", environment_id=credential["environment_id"],
+                                 environment_credential_id=credential["credential_id"])
+            if row is None:
+                raise HubError(403, "environment_grant_required", "이 환경은 선택한 프로젝트·콜사인에 연결되지 않았어요")
+            with self.write() as conn:
+                conn.execute("UPDATE hub_environment SET last_seen_at = ? WHERE id = ?",
+                             (at, row["environment_id"]))
+            return Principal(kind="callsign", project_id=row["project_id"], callsign=row["callsign"],
+                             callsign_kind=row["kind"], human_approved=bool(row["human_approved"]),
+                             role=row["role"], environment_id=row["environment_id"],
+                             environment_credential_id=credential["credential_id"])
+        principal = self.authenticate(token, now, client_version)
+        if principal and project_id and callsign:
+            if principal.project_id != project_id or principal.callsign != callsign:
+                raise HubError(403, "identity_mismatch", "기존 콜사인 토큰의 프로젝트·콜사인과 선택자가 달라요")
+        elif principal and (project_id or callsign):
+            raise HubError(400, "identity_required", "프로젝트와 콜사인을 함께 지정해야 해요")
+        return principal
+
+    def environment_grant_list(self, ctx: Ctx) -> dict[str, Any]:
+        p = ctx.principal
+        if p is None:
+            raise forbidden("환경 토큰 또는 승인된 프로젝트 owner가 필요해요")
+        if p.kind == "callsign" and p.role == "owner" and p.callsign_kind == "human" and p.human_approved:
+            scope = "project_id=?"
+            scope_value = p.project_id
+            scope_name = "project_id"
+        elif p.environment_id:
+            scope = "environment_id=?"
+            scope_value = p.environment_id
+            scope_name = "environment_id"
+        else:
+            raise forbidden("환경 token 또는 승인된 프로젝트 owner가 필요해요")
+        with self.read() as conn:
+            grants = [dict(row) for row in conn.execute(
+                "SELECT id AS grant_id,environment_id,project_id,callsign,created_by,created_at,version "
+                f"FROM hub_environment_grant WHERE {scope} AND revoked_at IS NULL ORDER BY created_at,id", (scope_value,))]
+        return {scope_name: scope_value, "grants": grants}
+
+    def environment_grant_revoke(self, ctx: Ctx, grant_id: str, expected_version: int) -> dict[str, Any]:
+        p = ctx.principal
+        if p is None:
+            raise forbidden("환경 token 또는 승인된 프로젝트 owner가 필요해요")
+        with self.write() as conn:
+            row = conn.execute("SELECT * FROM hub_environment_grant WHERE id=?", (grant_id,)).fetchone()
+            if row is None:
+                raise not_found(f"환경 연결이 없어요: {grant_id}")
+            owns_grant = bool(p.environment_id and row["environment_id"] == p.environment_id)
+            is_project_owner = (p.kind == "callsign" and p.role == "owner" and p.callsign_kind == "human"
+                                and p.human_approved and p.project_id == row["project_id"])
+            if not owns_grant and not is_project_owner:
+                raise forbidden("해당 환경 연결의 환경 token 또는 프로젝트 owner만 폐기할 수 있어요")
+            if row["version"] != expected_version:
+                raise version_conflict(row["version"], {"grant_id": grant_id, "version": row["version"]})
+            if row["revoked_at"] is None:
+                conn.execute("UPDATE hub_environment_grant SET revoked_at=?,version=version+1 WHERE id=?",
+                             (_iso(ctx.now), grant_id))
+                audit = Ctx(now=ctx.now, via=ctx.via, principal=Principal(kind="environment", project_id=row["project_id"],
+                             callsign=row["callsign"], environment_id=p.environment_id), client_version=ctx.client_version)
+                self._event(conn, audit, row["project_id"], "environment_grant", grant_id, "revoke",
+                            {"version": row["version"]}, {"version": row["version"] + 1})
+        return {"grant_id": grant_id, "revoked": True, "version": expected_version + 1}
+
+    def environment_credential_rotate(self, ctx: Ctx) -> dict[str, Any]:
+        p = ctx.principal
+        if p is None or not p.environment_id:
+            raise forbidden("환경 토큰이 필요해요")
+        token = new_token()
+        cred_id = "ECR-" + secrets.token_hex(12)
+        with self.write() as conn:
+            row = conn.execute("SELECT revoked_at FROM hub_environment WHERE id=?", (p.environment_id,)).fetchone()
+            if row is None or row["revoked_at"] is not None:
+                raise HubError(401, "invalid_environment_credential", "환경이 폐기됐어요")
+            conn.execute("UPDATE hub_environment_credential SET expires_at=COALESCE(expires_at,?) "
+                         "WHERE environment_id=? AND revoked_at IS NULL",
+                         (_iso(ctx.now + ENVIRONMENT_CREDENTIAL_ROTATION_GRACE), p.environment_id))
+            conn.execute("INSERT INTO hub_environment_credential (id,environment_id,token_hash,created_at) VALUES (?,?,?,?)",
+                         (cred_id, p.environment_id, hash_token(token), _iso(ctx.now)))
+            self._event(conn, ctx, None, "environment_credential", cred_id, "rotate", None,
+                        {"environment_id": p.environment_id})
+        return {"environment_id": p.environment_id, "credential_id": cred_id, "token": token}
+
+    def environment_revoke(self, ctx: Ctx) -> dict[str, Any]:
+        p = ctx.principal
+        if p is None or not p.environment_id:
+            raise forbidden("환경 토큰이 필요해요")
+        with self.write() as conn:
+            row = conn.execute("SELECT revoked_at,version FROM hub_environment WHERE id=?", (p.environment_id,)).fetchone()
+            if row is None:
+                raise not_found(f"환경이 없어요: {p.environment_id}")
+            if row["revoked_at"] is None:
+                conn.execute("UPDATE hub_environment SET revoked_at=?,version=version+1 WHERE id=?", (_iso(ctx.now), p.environment_id))
+                conn.execute("UPDATE hub_environment_credential SET revoked_at=? WHERE environment_id=? AND revoked_at IS NULL",
+                             (_iso(ctx.now), p.environment_id))
+                conn.execute("UPDATE hub_environment_grant SET revoked_at=?,version=version+1 WHERE environment_id=? AND revoked_at IS NULL",
+                             (_iso(ctx.now), p.environment_id))
+                self._event(conn, ctx, None, "environment", p.environment_id, "revoke",
+                            {"version": row["version"]}, {"version": row["version"] + 1})
+        return {"environment_id": p.environment_id, "revoked": True}
 
     def web_principal(self, name: str) -> Principal | None:
         """화면 공용 ``web`` 토큰 (요구 R13.2a) — ``hub serve --web-token-name`` 이 켠 이름. 거두면 즉시 꺼진다."""
@@ -304,6 +553,8 @@ class Store:
         if not display_name.strip():
             raise invalid_field("display_name", "비었어요")
         token = new_token()
+        environment_id = (ctx.principal.environment_id if ctx.principal
+                          and ctx.principal.kind == "environment" else None)
         project_id = f"P-{ctx.now.strftime('%Y%m%d')}-{secrets.token_hex(4)}"
         with self.write() as conn:
             existing = conn.execute("SELECT project_id FROM project_alias WHERE key = ?", (key,)).fetchone()
@@ -324,11 +575,24 @@ class Store:
                 "VALUES (?, ?, ?, ?, 'owner', ?, ?, ?, ?)",
                 (project_id, callsign, kind, 1 if kind == "human" else 0, label, host, hash_token(token), _iso(ctx.now)),
             )
+            if environment_id:
+                grant_id = "EGR-" + secrets.token_hex(12)
+                conn.execute(
+                    "INSERT INTO hub_environment_grant (id,environment_id,project_id,callsign,created_by,created_at) "
+                    "VALUES (?,?,?,?,?,?)",
+                    (grant_id, environment_id, project_id, callsign, callsign, _iso(ctx.now)),
+                )
             self._event(conn, ctx, project_id, "project", project_id, "register", None,
-                        {"key": key, "display_name": display_name.strip(), "owner": callsign}, callsign)
+                        {"key": key, "display_name": display_name.strip(), "owner": callsign,
+                         "credential_kind": "environment" if environment_id else "callsign"}, callsign)
             self._event(conn, ctx, project_id, "callsign", callsign, "register", None,
                         {"kind": kind, "role": "owner"}, callsign)
-        out: dict[str, Any] = {"project_id": project_id, "key": key, "callsign": callsign, "role": "owner", "token": token}
+        out: dict[str, Any] = {"project_id": project_id, "key": key, "callsign": callsign, "role": "owner",
+                               "credential_kind": "environment" if environment_id else "callsign"}
+        if not environment_id:
+            out["token"] = token
+        else:
+            out["environment_id"] = environment_id
         if local:
             out["local_key"] = True
             out["next"] = ("원격이 없어 로컬 키로 등록했다 — 주소 조회로는 찾을 수 없다. git 원격을 만든 뒤 "

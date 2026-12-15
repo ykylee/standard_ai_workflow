@@ -34,6 +34,7 @@ HUB_SCOPED_TABLES = frozenset(
         "meta", "hub_token", "sqlite_sequence", "project", "hub_invite", "relay_host", "relay_invite",
         "harness_registry", "harness_person", "harness_registry_person",
         "hub_account", "hub_account_callsign", "hub_account_session", "hub_account_login_attempt",
+        "hub_environment", "hub_environment_credential", "hub_environment_grant", "hub_environment_pairing",
         "approval_grant", "a2a_task", "a2a_peer",  # 실행 승인은 그 허브의 로그인에 묶인다 — 옮기지 않는다
     }
 )

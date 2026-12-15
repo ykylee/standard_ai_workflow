@@ -73,7 +73,7 @@ func (s *Server) handleA2A(w http.ResponseWriter, r *http.Request) {
 	client := r.Header.Get("X-Hub-Client")
 	var p *store.Principal
 	if token := bearerToken(r.Header); token != "" {
-		if p, err = s.cfg.Store.Authenticate(token, &now, client); err != nil {
+		if p, err = s.cfg.Store.AuthenticateRequest(token, r.Header.Get("X-Hub-Project"), r.Header.Get("X-Hub-Callsign"), &now, client); err != nil {
 			if he, ok := store.AsHubError(err); ok {
 				deny(he)
 				return

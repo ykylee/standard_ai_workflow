@@ -99,7 +99,7 @@ func (s *Server) a2aStream(w http.ResponseWriter, r *http.Request, ctx store.Ctx
 		}
 		// 거둔 토큰 · 봉인된 프로젝트는 스트림도 닫는다
 		ctx.Now = s.cfg.Clock().UTC().Truncate(time.Second)
-		p, err := s.cfg.Store.Authenticate(token, &ctx.Now, ctx.ClientVersion)
+		p, err := s.cfg.Store.AuthenticateRequest(token, r.Header.Get("X-Hub-Project"), r.Header.Get("X-Hub-Callsign"), &ctx.Now, ctx.ClientVersion)
 		if err != nil || p == nil {
 			return
 		}

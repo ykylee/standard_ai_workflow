@@ -27,6 +27,7 @@ var hubScopedTables = map[string]bool{
 	"meta": true, "hub_token": true, "sqlite_sequence": true, "project": true, "hub_invite": true, "relay_host": true, "relay_invite": true,
 	"harness_registry": true, "harness_person": true, "harness_registry_person": true,
 	"hub_account": true, "hub_account_callsign": true, "hub_account_session": true, "hub_account_login_attempt": true,
+	"hub_environment": true, "hub_environment_credential": true, "hub_environment_grant": true, "hub_environment_pairing": true,
 	"approval_grant": true, "a2a_task": true, "a2a_peer": true,
 }
 

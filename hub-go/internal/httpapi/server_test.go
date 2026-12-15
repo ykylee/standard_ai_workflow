@@ -119,6 +119,55 @@ func TestHTTPHealthzAndToolsAndLimits(t *testing.T) {
 	}
 }
 
+func TestEnvironmentRegistrationAndPairingHTTP(t *testing.T) {
+	srv, st := newTestServer(t)
+	now := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
+	owner, err := st.RegisterProject(store.Ctx{Now: now, Via: "test"}, "https://github.com/acme/env-http", "Env HTTP", "owner-human", "human", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerToken := owner["token"].(string)
+	registered := doReq(t, srv, http.MethodPost, "/v1/environments/register", "", []byte(`{"name":"laptop","host_label":"mac","client_label":"codex"}`), nil)
+	if registered.Code != http.StatusCreated || registered.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("environment register status=%d headers=%v body=%s", registered.Code, registered.Header(), registered.Body.String())
+	}
+	var env map[string]any
+	if err := json.Unmarshal(registered.Body.Bytes(), &env); err != nil {
+		t.Fatal(err)
+	}
+	envToken := env["token"].(string)
+	pairing := doReq(t, srv, http.MethodPost, "/v1/tools/hub_environment_pairing_create", ownerToken,
+		[]byte(`{"callsign":"owner-human"}`), nil)
+	if pairing.Code != http.StatusOK {
+		t.Fatalf("pairing create status=%d body=%s", pairing.Code, pairing.Body.String())
+	}
+	var pair map[string]any
+	if err := json.Unmarshal(pairing.Body.Bytes(), &pair); err != nil {
+		t.Fatal(err)
+	}
+	paired := doReq(t, srv, http.MethodPost, "/v1/environments/pair", envToken,
+		[]byte(fmt.Sprintf(`{"code":%q}`, pair["code"])), nil)
+	if paired.Code != http.StatusOK {
+		t.Fatalf("environment pair status=%d body=%s", paired.Code, paired.Body.String())
+	}
+	var grant map[string]any
+	if err := json.Unmarshal(paired.Body.Bytes(), &grant); err != nil || grant["callsign"] != "owner-human" {
+		t.Fatalf("unexpected pair response: %#v err=%v", grant, err)
+	}
+	created := doReq(t, srv, http.MethodPost, "/v1/tools/hub_project_register", envToken,
+		[]byte(`{"remote_url":"https://github.com/acme/env-created-http","display_name":"Env Created","callsign":"owner-new","kind":"human"}`), nil)
+	if created.Code != http.StatusOK {
+		t.Fatalf("environment project register status=%d body=%s", created.Code, created.Body.String())
+	}
+	var createdJSON map[string]any
+	if err := json.Unmarshal(created.Body.Bytes(), &createdJSON); err != nil || createdJSON["credential_kind"] != "environment" {
+		t.Fatalf("unexpected environment project response: %#v err=%v", createdJSON, err)
+	}
+	if _, hasToken := createdJSON["token"]; hasToken {
+		t.Fatal("environment project registration returned a callsign token")
+	}
+}
+
 func TestHubAccountCookieUIAuthentication(t *testing.T) {
 	srv, st := newTestServer(t)
 	now := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)

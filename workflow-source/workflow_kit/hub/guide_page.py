@@ -113,7 +113,23 @@ def render_setup_md(public_url: str) -> str:
    사람에게 선택형 중계를 확인한다. 필요한 경우 bootstrap 명령에 `--relay` 를 더해 기존 설정과 Python `relay status` 를 점검한다.
    필요 없으면 옵션을 생략한다. 상태 출력에는 토큰을 넣지 않는다.
 
-## 2. 부트스트랩 (Python 3.10+ 이 있을 때 — 기본)
+## 환경별 MCP 토큰 (신규 연결)
+
+프로젝트 토큰을 여러 작업 환경에서 공유하지 않는다. 새 환경은 허브별 토큰을 OS 사용자 credential 저장소에 한 번 등록한다. 새 프로젝트면 환경 credential로 owner callsign을 만들고, 기존 프로젝트면 owner가 발급한 짧은 일회성 pairing code로 필요한 callsign만 연결한다. 기존 프로젝트 owner는 승인된 human owner MCP 연결에서 `hub_environment_pairing_create` 를 호출해 코드를 만든다.
+
+```sh
+workflow-hub-environment register --url {base} --name "개발 노트북" --client-label codex
+# 새 프로젝트
+workflow-hub-environment project-register --hub-id <healthz의 hub_id> --remote-url "$(git remote get-url origin)" --display-name "프로젝트 이름" --callsign <콜사인> --kind human
+# 기존 프로젝트: owner가 hub_environment_pairing_create로 코드를 발급한 뒤
+workflow-hub-environment pair --hub-id <healthz의 hub_id>
+```
+
+`project-register` 는 새 프로젝트일 때만 실행하며, 기존 프로젝트에서는 owner가 발급한 pairing code를 `pair` 프롬프트에 입력한다. 명령은 토큰을 출력하지 않으며 OS 사용자 전용 credential 저장소에 보관한다. 등록 전에 `pip install 'standard-ai-workflow[hub]'` 로 Hub client를 설치한다. MCP 클라이언트는 stdio bridge를 연결한다. 예시 환경은 `WORKFLOW_HUB_ID`, `WORKFLOW_HUB_URL`, `WORKFLOW_HUB_PROJECT`, `WORKFLOW_HUB_CALLSIGN` 이며 command는 `workflow-hub-mcp-bridge` 다. 각 클라이언트의 stdio 서버 설정 위치는 하네스 공식 설정을 사용한다.
+
+현재 setup bootstrap의 기존 HTTP 토큰 연결은 호환 경로로 남아 있다. 기존 환경은 owner가 pairing을 발급하고 새 credential을 검증한 다음 이전 callsign token을 거둘 수 있다.
+
+## 기존 bootstrap 호환 절차 (Python 3.10+)
 
 ```sh
 mkdir -p .workflow-hub

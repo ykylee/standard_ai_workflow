@@ -81,10 +81,15 @@ def build_app(store: Store, *, public_url: str, exposure: str = "loopback", cloc
     def principal_from_request(req: Any) -> tuple[Principal | None, bool]:
         token = _bearer(req.headers) if req is not None else None
         client = req.headers.get("x-hub-client") if req is not None else None
-        principal = store.authenticate(token, clock(), client) if token else None
+        principal = store.authenticate_request(
+            token, clock(), client,
+            req.headers.get("x-hub-project") if req is not None else None,
+            req.headers.get("x-hub-callsign") if req is not None else None,
+        ) if token else None
         return principal, token is not None
 
     waiting = {"n": 0}
+    environment_registrations: dict[str, list[float]] = {}
 
     async def wait_async(principal: Principal | None, args: dict[str, Any], via: str,
                          client_version: str | None) -> dict[str, Any]:
@@ -241,9 +246,98 @@ def build_app(store: Store, *, public_url: str, exposure: str = "loopback", cloc
         return JSONResponse(
             {"ok": True, "hub_version": HUB_VERSION, "kit_version": KIT_COMPAT_VERSION,
              "contract": CONTRACT, "db_version": store.db_version(),
-             "exposure": exposure, "public_url": public_url, "web_token": bool(web_token_name)},
+             "exposure": exposure, "public_url": public_url, "web_token": bool(web_token_name),
+             "hub_id": store.ensure_hub_id()},
             headers=_hub_headers(store),
         )
+
+    async def environment_register(request: Request) -> Response:
+        """Create an isolated, unbound environment and show its credential only in this response."""
+        headers = {**_hub_headers(store), "Cache-Control": "no-store", "Pragma": "no-cache"}
+        try:
+            forwarded = request.headers.get("x-forwarded-for", "")
+            host = forwarded.split(",")[-1].strip() if forwarded else (request.client.host if request.client else "unknown")
+            now_mono = time.monotonic()
+            if len(environment_registrations) > 4096:
+                for key in list(environment_registrations):
+                    live = [stamp for stamp in environment_registrations[key] if now_mono - stamp < 3600]
+                    if live:
+                        environment_registrations[key] = live
+                    else:
+                        environment_registrations.pop(key, None)
+            recent = [stamp for stamp in environment_registrations.get(host, []) if now_mono - stamp < 3600]
+            if len(recent) >= 5:
+                raise HubError(429, "environment_registration_rate_limited", "이 주소의 환경 등록 한도에 도달했어요")
+            raw = await request.body()
+            if len(raw) > 4096:
+                raise HubError(413, "payload_too_large", "환경 등록 본문 상한 4096 바이트", {"limit": 4096})
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise HubError(400, "invalid_json", "환경 등록 본문은 JSON 이어야 해요") from exc
+            if not isinstance(payload, dict) or set(payload) - {"name", "host_label", "client_label"}:
+                raise HubError(400, "invalid_field", "name, host_label, client_label만 받을 수 있어요")
+            result = await run_in_threadpool(
+                store.register_environment,
+                str(payload.get("name", "")), str(payload.get("host_label", "")),
+                str(payload.get("client_label", "")), clock(),
+            )
+            recent.append(now_mono)
+            environment_registrations[host] = recent
+            return JSONResponse(result, status_code=201, headers=headers)
+        except HubError as exc:
+            return JSONResponse(exc.payload(), status_code=exc.status, headers=headers)
+
+    async def environment_pairing_create(request: Request) -> Response:
+        headers = {**_hub_headers(store), "Cache-Control": "no-store"}
+        try:
+            raw = await request.body()
+            if len(raw) > 4096:
+                raise HubError(413, "payload_too_large", "환경 연결 본문 상한 4096 바이트", {"limit": 4096})
+            payload = json.loads(raw.decode("utf-8")) if raw.strip() else {}
+            if not isinstance(payload, dict) or set(payload) - {"callsign", "ttl_s"}:
+                raise HubError(400, "invalid_field", "callsign, ttl_s만 받을 수 있어요")
+            token = _bearer(request.headers)
+            now = clock()
+            principal = store.authenticate_request(token, now, request.headers.get("x-hub-client"),
+                                                  request.headers.get("x-hub-project"), request.headers.get("x-hub-callsign"))
+            if principal is None:
+                raise HubError(401, "unauthorized", "Bearer token이 필요해요")
+            ctx = Ctx(now=now, via="environment_pairing", principal=principal,
+                      client_version=request.headers.get("x-hub-client"), public_url=public_url)
+            result = await run_in_threadpool(store.environment_pairing_create, ctx,
+                                             str(payload.get("callsign", "")), int(payload.get("ttl_s", 900)))
+            return JSONResponse(result, status_code=201, headers=headers)
+        except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as exc:
+            err = HubError(400, "invalid_json", "환경 연결 본문이 올바르지 않아요")
+            return JSONResponse(err.payload(), status_code=err.status, headers=headers)
+        except HubError as exc:
+            return JSONResponse(exc.payload(), status_code=exc.status, headers=headers)
+
+    async def environment_pair(request: Request) -> Response:
+        headers = {**_hub_headers(store), "Cache-Control": "no-store"}
+        try:
+            raw = await request.body()
+            if len(raw) > 4096:
+                raise HubError(413, "payload_too_large", "환경 연결 본문 상한 4096 바이트", {"limit": 4096})
+            payload = json.loads(raw.decode("utf-8")) if raw.strip() else {}
+            if not isinstance(payload, dict) or set(payload) != {"code"} or not isinstance(payload["code"], str):
+                raise HubError(400, "invalid_field", "code 문자열만 받을 수 있어요")
+            token = _bearer(request.headers)
+            now = clock()
+            principal = store.authenticate_request(token, now, request.headers.get("x-hub-client"),
+                                                  request.headers.get("x-hub-project"), request.headers.get("x-hub-callsign"))
+            if principal is None:
+                raise HubError(401, "unauthorized", "Bearer token이 필요해요")
+            ctx = Ctx(now=now, via="environment_pair", principal=principal,
+                      client_version=request.headers.get("x-hub-client"), public_url=public_url)
+            result = await run_in_threadpool(store.environment_pair, ctx, payload["code"])
+            return JSONResponse(result, headers=headers)
+        except (UnicodeDecodeError, json.JSONDecodeError, TypeError) as exc:
+            err = HubError(400, "invalid_json", "환경 연결 본문이 올바르지 않아요")
+            return JSONResponse(err.payload(), status_code=err.status, headers=headers)
+        except HubError as exc:
+            return JSONResponse(exc.payload(), status_code=exc.status, headers=headers)
 
     async def tool_http(request: Request) -> Response:
         name = request.path_params["name"]
@@ -264,7 +358,9 @@ def build_app(store: Store, *, public_url: str, exposure: str = "loopback", cloc
             now = clock()
 
             def run() -> dict[str, Any]:
-                principal = store.authenticate(token, now, request.headers.get("x-hub-client")) if token else None
+                principal = store.authenticate_request(token, now, request.headers.get("x-hub-client"),
+                                                      request.headers.get("x-hub-project"),
+                                                      request.headers.get("x-hub-callsign")) if token else None
                 spec = hubtools.TOOLS.get(name)
                 if token and principal is None and spec is not None and spec.bundle != "bootstrap":
                     raise HubError(401, "unauthorized", "토큰이 틀렸거나 거둔 토큰이에요")
@@ -274,7 +370,9 @@ def build_app(store: Store, *, public_url: str, exposure: str = "loopback", cloc
 
             if name == "hub_wait":
                 principal = await run_in_threadpool(
-                    lambda: store.authenticate(token, now, request.headers.get("x-hub-client")) if token else None)
+                    lambda: store.authenticate_request(token, now, request.headers.get("x-hub-client"),
+                                                       request.headers.get("x-hub-project"),
+                                                       request.headers.get("x-hub-callsign")) if token else None)
                 if token and principal is None:
                     raise HubError(401, "unauthorized", "토큰이 틀렸거나 거둔 토큰이에요")
                 result = await wait_async(principal, args, "http", request.headers.get("x-hub-client"))
@@ -305,7 +403,9 @@ def build_app(store: Store, *, public_url: str, exposure: str = "loopback", cloc
             version = request.headers.get("a2a-version") or request.query_params.get("A2A-Version") or ""
 
             def context(now: datetime) -> Ctx:
-                p = store.authenticate(token, now, request.headers.get("x-hub-client")) if token else None
+                p = store.authenticate_request(token, now, request.headers.get("x-hub-client"),
+                                               request.headers.get("x-hub-project"),
+                                               request.headers.get("x-hub-callsign")) if token else None
                 if p is None:
                     raise HubError(401, "unauthorized", "콜사인 토큰이 필요해요")
                 if p.kind != "callsign" or not p.project_id:
@@ -429,6 +529,9 @@ def build_app(store: Store, *, public_url: str, exposure: str = "loopback", cloc
             Route("/healthz", healthz, methods=["GET"]),
             Route("/setup.md", setup_md, methods=["GET"]),
             Route("/v1/bootstrap/hub_client.py", hub_client_source, methods=["GET"]),
+            Route("/v1/environments/register", environment_register, methods=["POST"]),
+            Route("/v1/environments/pairing", environment_pairing_create, methods=["POST"]),
+            Route("/v1/environments/pair", environment_pair, methods=["POST"]),
             Route("/v1/tools/{name}", tool_http, methods=["POST"]),
             Route("/v1/relay/register", relay_register, methods=["POST"]),
             Route("/v1/relay/poll", relay_poll, methods=["POST"]),

@@ -221,7 +221,7 @@ func (s *Server) principalFromRequest(r *http.Request) (*store.Principal, bool, 
 		return nil, false, now, nil
 	}
 	clientVer := r.Header.Get("X-Hub-Client")
-	p, err := s.Store.Authenticate(tok, &now, clientVer)
+	p, err := s.Store.AuthenticateRequest(tok, r.Header.Get("X-Hub-Project"), r.Header.Get("X-Hub-Callsign"), &now, clientVer)
 	if err != nil {
 		return nil, true, now, err
 	}

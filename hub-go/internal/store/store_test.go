@@ -157,6 +157,128 @@ func TestStoreLifecycle(t *testing.T) {
 	}
 }
 
+func TestEnvironmentCredentialPairScopeRotateAndRevoke(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "environment.db")
+	now := testNow()
+	if _, err := db.OpenDB(dbPath, now); err != nil {
+		t.Fatal(err)
+	}
+	st, err := New(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ownerReg, err := st.RegisterProject(Ctx{Now: now, Via: "test"}, "https://github.com/acme/env-auth", "Environment Auth", "owner-human", "human", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	projectID := ownerReg["project_id"].(string)
+	ownerToken := ownerReg["token"].(string)
+	created, err := st.RegisterEnvironment("macbook", "yklee-mac", "codex", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envToken := created["token"].(string)
+	newEnv, err := st.RegisterEnvironment("new laptop", "yklee-new", "codex", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newPrincipal, err := st.AuthenticateRequest(newEnv["token"].(string), "", "", &now, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	createdProject, err := st.RegisterProject(Ctx{Now: now, Via: "mcp", Principal: newPrincipal},
+		"https://github.com/acme/environment-created", "Environment Created", "owner-new", "human", "", "")
+	if err != nil || createdProject["credential_kind"] != "environment" {
+		t.Fatalf("environment project registration = %#v err=%v", createdProject, err)
+	}
+	if _, exists := createdProject["token"]; exists {
+		t.Fatal("environment project registration exposed a callsign token")
+	}
+	if _, err := st.AuthenticateRequest(newEnv["token"].(string), createdProject["project_id"].(string), "owner-new", &now, ""); err != nil {
+		t.Fatalf("environment was not granted its new project: %v", err)
+	}
+	hubID, err := st.EnsureHubID()
+	if err != nil || created["hub_id"] != hubID {
+		t.Fatal("hub id must be stable")
+	}
+	owner, err := st.AuthenticateRequest(ownerToken, "", "", &now, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := Ctx{Now: now, Via: "mcp", Principal: owner}
+	pairing, err := st.CreateEnvironmentPairing(ctx, "owner-human", 900)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envPrincipal, err := st.AuthenticateRequest(envToken, "", "", &now, "")
+	if err != nil || envPrincipal == nil || envPrincipal.Kind != "environment" {
+		t.Fatalf("unbound environment auth = %#v, %v", envPrincipal, err)
+	}
+	grant, err := st.PairEnvironment(Ctx{Now: now, Via: "mcp", Principal: envPrincipal}, pairing["code"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	grantID := grant["grant_id"].(string)
+	scoped, err := st.AuthenticateRequest(envToken, projectID, "owner-human", &now, "")
+	if err != nil || scoped == nil || scoped.EnvironmentID != created["environment_id"] || scoped.Callsign != "owner-human" {
+		t.Fatalf("scoped environment auth = %#v, %v", scoped, err)
+	}
+	if _, err := st.AuthenticateRequest(envToken, "P-other", "owner-human", &now, ""); err == nil {
+		t.Fatal("ungranted project unexpectedly authenticated")
+	}
+	if _, err := st.PairEnvironment(Ctx{Now: now, Via: "mcp", Principal: envPrincipal}, pairing["code"].(string)); err == nil {
+		t.Fatal("pairing code replay unexpectedly succeeded")
+	}
+	ownerGrants, err := st.EnvironmentGrantList(ctx)
+	if err != nil || len(ownerGrants["grants"].([]map[string]any)) != 1 {
+		t.Fatalf("project owner cannot list environment grants: %#v err=%v", ownerGrants, err)
+	}
+	ownerGrant := ownerGrants["grants"].([]map[string]any)[0]
+	if _, err := st.RevokeEnvironmentGrant(ctx, grantID, ownerGrant["version"].(int)); err != nil {
+		t.Fatalf("project owner cannot revoke environment grant: %v", err)
+	}
+	if _, err := st.AuthenticateRequest(envToken, projectID, "owner-human", &now, ""); err == nil {
+		t.Fatal("owner-revoked grant unexpectedly authenticated")
+	}
+	stalePairing, err := st.CreateEnvironmentPairing(ctx, "owner-human", 900)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.pool.Exec("UPDATE callsign SET revoked_at=? WHERE project_id=? AND id=?", db.FormatISO(now), projectID, "owner-human"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.PairEnvironment(Ctx{Now: now, Via: "mcp", Principal: envPrincipal}, stalePairing["code"].(string)); err == nil {
+		t.Fatal("pairing issued by a revoked owner was unexpectedly accepted")
+	}
+	if _, err := st.AuthenticateRequest(envToken, projectID, "owner-human", &now, ""); err == nil {
+		t.Fatal("revoked grant unexpectedly authenticated")
+	}
+	rotated, err := st.RotateEnvironmentCredential(Ctx{Now: now, Via: "mcp", Principal: envPrincipal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newToken := rotated["token"].(string)
+	if p, err := st.AuthenticateRequest(envToken, "", "", &now, ""); err != nil || p == nil {
+		t.Fatalf("old credential should remain during rotation grace: principal=%#v err=%v", p, err)
+	}
+	graceEnded := now.Add(11 * time.Minute)
+	if p, err := st.AuthenticateRequest(envToken, "", "", &graceEnded, ""); err == nil || p != nil {
+		t.Fatal("old credential survived rotation grace")
+	}
+	newPrincipal, err = st.AuthenticateRequest(newToken, "", "", &now, "")
+	if err != nil || newPrincipal == nil {
+		t.Fatalf("rotated credential rejected: %v", err)
+	}
+	if _, err := st.RevokeEnvironment(Ctx{Now: now, Via: "mcp", Principal: newPrincipal}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AuthenticateRequest(newToken, "", "", &now, ""); err == nil {
+		t.Fatal("revoked environment credential unexpectedly authenticated")
+	}
+}
+
 func TestTaskListPageFiltersAndPagination(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "hub.db")
 	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)

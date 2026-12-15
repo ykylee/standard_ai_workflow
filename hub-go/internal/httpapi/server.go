@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ykylee/standard_ai_workflow/hub-go/internal/assets"
@@ -41,8 +42,10 @@ type Config struct {
 
 // Server wraps the public guide, health, bootstrap, tool, and MCP HTTP routes.
 type Server struct {
-	cfg Config
-	mux *http.ServeMux
+	cfg                      Config
+	mux                      *http.ServeMux
+	environmentRegisterMu    sync.Mutex
+	environmentRegistrations map[string][]time.Time
 }
 
 // New constructs a configured HTTP handler for workflow-hub.
@@ -56,7 +59,7 @@ func New(cfg Config) *Server {
 	if cfg.Clock == nil {
 		cfg.Clock = func() time.Time { return time.Now().UTC().Truncate(time.Second) }
 	}
-	s := &Server{cfg: cfg, mux: http.NewServeMux()}
+	s := &Server{cfg: cfg, mux: http.NewServeMux(), environmentRegistrations: map[string][]time.Time{}}
 	mcp := &mcpserver.Server{
 		Store:      cfg.Store,
 		HubVersion: cfg.HubVersion,
@@ -72,6 +75,9 @@ func New(cfg Config) *Server {
 	s.mux.HandleFunc("GET /ui/{name}", s.handleUIStatic)
 	s.mux.HandleFunc("/api/", s.handleUIAPI)
 	s.mux.HandleFunc("GET /v1/bootstrap/hub_client.py", s.handleHubClientPy)
+	s.mux.HandleFunc("POST /v1/environments/register", s.handleEnvironmentRegister)
+	s.mux.HandleFunc("POST /v1/environments/pairing", s.handleEnvironmentPairingCreate)
+	s.mux.HandleFunc("POST /v1/environments/pair", s.handleEnvironmentPair)
 	s.mux.HandleFunc("POST /v1/tools/{name}", s.handleToolHTTP)
 	s.mux.HandleFunc("POST /v1/relay/register", s.handleRelayRegister)
 	s.mux.HandleFunc("POST /v1/relay/poll", s.handleRelayPoll)
@@ -120,6 +126,11 @@ func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
 		writeJSONResponse(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
+	hubID, err := s.cfg.Store.EnsureHubID()
+	if err != nil {
+		writeJSONResponse(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": "허브 ID를 확인하지 못했어요"})
+		return
+	}
 	writeJSONResponse(w, http.StatusOK, map[string]any{
 		"ok":          true,
 		"hub_version": s.cfg.HubVersion,
@@ -129,6 +140,7 @@ func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
 		"exposure":    s.cfg.Exposure,
 		"public_url":  s.cfg.PublicURL,
 		"web_token":   s.cfg.WebTokenName != "",
+		"hub_id":      hubID,
 	})
 }
 
@@ -199,7 +211,7 @@ func (s *Server) handleToolHTTP(w http.ResponseWriter, r *http.Request) {
 	clientVer := r.Header.Get("X-Hub-Client")
 	var principal *store.Principal
 	if tok != "" {
-		principal, err = s.cfg.Store.Authenticate(tok, &now, clientVer)
+		principal, err = s.cfg.Store.AuthenticateRequest(tok, r.Header.Get("X-Hub-Project"), r.Header.Get("X-Hub-Callsign"), &now, clientVer)
 		if err != nil {
 			if he, ok := store.AsHubError(err); ok {
 				writeJSONResponse(w, he.Status, he.Payload())

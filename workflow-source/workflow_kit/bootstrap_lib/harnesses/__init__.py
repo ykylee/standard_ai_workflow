@@ -223,14 +223,19 @@ HARNESS_SPECS: dict[str, HarnessSpec] = {
     ),
     "custom": HarnessSpec(
         name="custom",
-        description="Custom adapter. .workflow-kits/custom/SKILL.md (caller 가 자사 harness 에 wire-up).",
+        description="Custom harness scaffold. .workflow-kits/custom/standard, project, local layers.",
         entry_files=(),
-        extra_files=(".workflow-kits/custom/SKILL.md",),
+        extra_files=(
+            ".workflow-kits/custom/SKILL.md",
+            ".workflow-kits/custom/standard/ENTRY.md",
+            ".workflow-kits/custom/project/INSTRUCTIONS.md",
+            ".workflow-kits/custom/local/.gitignore",
+            ".workflow-kits/custom/local/INSTRUCTIONS.md",
+        ),
         long_description=(
-            "Custom adapter (v0.10.2+). *특정 하네스에 종속되지 않는* 중립 진입점. "
-            "caller 가 자사 internal harness / IDE / CLI 에 맞게 wire-up. 본 파일은 "
-            "reference template 일 뿐, 특정 도구에 자동 load 안 됨. self-bootstrap mode "
-            "(PURPOSE.md / state.json 부재 시 init light) 의 *neutral contract*."
+            "Custom adapter. Kit-managed standard entry, tracked caller-owned project rules, "
+            "and gitignored machine-local rules are split into separate files. Wire them into "
+            "the caller harness in the documented load order; updates preserve caller layers."
         ),
     ),
 }

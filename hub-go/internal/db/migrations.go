@@ -660,7 +660,57 @@ ALTER TABLE idea ADD COLUMN seen_seq INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE session ADD COLUMN review_ideas INTEGER NOT NULL DEFAULT 0;
 `
 
-var Migrations = []string{V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22}
+// V23 is generated from workflow-source/workflow_kit/hub/db.py.
+const V23 = `
+CREATE TABLE hub_environment (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    host_label TEXT NOT NULL DEFAULT '',
+    client_label TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    last_seen_at TEXT,
+    revoked_at TEXT,
+    version INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE hub_environment_credential (
+    id TEXT PRIMARY KEY,
+    environment_id TEXT NOT NULL REFERENCES hub_environment(id),
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL,
+    expires_at TEXT,
+    revoked_at TEXT
+);
+CREATE INDEX hub_environment_credential_active ON hub_environment_credential(token_hash, revoked_at);
+CREATE TABLE hub_environment_grant (
+    id TEXT PRIMARY KEY,
+    environment_id TEXT NOT NULL REFERENCES hub_environment(id),
+    project_id TEXT NOT NULL,
+    callsign TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    revoked_at TEXT,
+    version INTEGER NOT NULL DEFAULT 1,
+    FOREIGN KEY (project_id, callsign) REFERENCES callsign(project_id, id)
+);
+CREATE UNIQUE INDEX hub_environment_grant_active ON hub_environment_grant(environment_id, project_id, callsign) WHERE revoked_at IS NULL;
+CREATE TABLE hub_environment_pairing (
+    id TEXT PRIMARY KEY,
+    code_hash TEXT NOT NULL UNIQUE,
+    project_id TEXT NOT NULL,
+    callsign TEXT NOT NULL,
+    issued_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    consumed_by_environment TEXT REFERENCES hub_environment(id),
+    consumed_at TEXT,
+    revoked_at TEXT,
+    FOREIGN KEY (project_id, callsign) REFERENCES callsign(project_id, id)
+);
+ALTER TABLE event ADD COLUMN environment_id TEXT;
+INSERT OR IGNORE INTO meta (key, value) VALUES ('hub_id', '');
+`
+
+var Migrations = []string{V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23}
 
 func LatestVersion() int {
 	return len(Migrations)

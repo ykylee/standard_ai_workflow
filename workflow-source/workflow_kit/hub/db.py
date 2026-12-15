@@ -693,10 +693,60 @@ ALTER TABLE idea ADD COLUMN seen_seq INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE session ADD COLUMN review_ideas INTEGER NOT NULL DEFAULT 0;
 """
 
+#: 판 23 — Hub별 환경 credential과 project/callsign grant (ADR-008 draft).
+_V23 = """
+CREATE TABLE hub_environment (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    host_label TEXT NOT NULL DEFAULT '',
+    client_label TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    last_seen_at TEXT,
+    revoked_at TEXT,
+    version INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE hub_environment_credential (
+    id TEXT PRIMARY KEY,
+    environment_id TEXT NOT NULL REFERENCES hub_environment(id),
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL,
+    expires_at TEXT,
+    revoked_at TEXT
+);
+CREATE INDEX hub_environment_credential_active ON hub_environment_credential(token_hash, revoked_at);
+CREATE TABLE hub_environment_grant (
+    id TEXT PRIMARY KEY,
+    environment_id TEXT NOT NULL REFERENCES hub_environment(id),
+    project_id TEXT NOT NULL,
+    callsign TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    revoked_at TEXT,
+    version INTEGER NOT NULL DEFAULT 1,
+    FOREIGN KEY (project_id, callsign) REFERENCES callsign(project_id, id)
+);
+CREATE UNIQUE INDEX hub_environment_grant_active ON hub_environment_grant(environment_id, project_id, callsign) WHERE revoked_at IS NULL;
+CREATE TABLE hub_environment_pairing (
+    id TEXT PRIMARY KEY,
+    code_hash TEXT NOT NULL UNIQUE,
+    project_id TEXT NOT NULL,
+    callsign TEXT NOT NULL,
+    issued_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    consumed_by_environment TEXT REFERENCES hub_environment(id),
+    consumed_at TEXT,
+    revoked_at TEXT,
+    FOREIGN KEY (project_id, callsign) REFERENCES callsign(project_id, id)
+);
+ALTER TABLE event ADD COLUMN environment_id TEXT;
+INSERT OR IGNORE INTO meta (key, value) VALUES ('hub_id', '');
+"""
+
 #: 판 순서 = 목록 순서. 판 n = ``MIGRATIONS[n-1]`` (SQL 스크립트).
 #: ``executescript`` 는 열린 트랜잭션을 먼저 커밋하므로, 판 하나의 원자성은
 #: 스크립트 **안의** ``BEGIN IMMEDIATE … COMMIT`` 으로 만든다 (:func:`_apply`).
-MIGRATIONS: list[str] = [_V1, _V2, _V3, _V4, _V5, _V6, _V7, _V8, _V9, _V10, _V11, _V12, _V13, _V14, _V15, _V16, _V17, _V18, _V19, _V20, _V21, _V22]
+MIGRATIONS: list[str] = [_V1, _V2, _V3, _V4, _V5, _V6, _V7, _V8, _V9, _V10, _V11, _V12, _V13, _V14, _V15, _V16, _V17, _V18, _V19, _V20, _V21, _V22, _V23]
 
 
 def latest_version() -> int:

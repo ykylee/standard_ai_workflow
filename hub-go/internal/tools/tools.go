@@ -93,7 +93,7 @@ func VisibleTools(authenticated bool) []*ToolSpec {
 func VisibleToolsFor(kind string) []*ToolSpec {
 	out := make([]*ToolSpec, 0, len(ToolOrder))
 	for _, spec := range ToolOrder {
-		if spec.Bundle == "bootstrap" || spec.Bundle == "token" && kind == "callsign" || spec.Bundle == "hub_admin" && kind == "admin" {
+		if spec.Bundle == "bootstrap" || spec.Bundle == "token" && kind == "callsign" || spec.Bundle == "environment" && kind == "environment" || spec.Bundle == "environment_shared" && (kind == "callsign" || kind == "environment") || spec.Bundle == "hub_admin" && kind == "admin" {
 			out = append(out, spec)
 		}
 	}
@@ -242,6 +242,18 @@ func Prepare(s *store.Store, name string, rawArgs any, ctx store.Ctx) (*ToolSpec
 			return nil, nil, store.Unauthorized("")
 		}
 		return nil, nil, store.Forbidden("이 도구는 프로젝트 콜사인 토큰이 필요해요")
+	}
+	if (spec.Bundle == "environment" || spec.Bundle == "environment_local") && (ctx.Principal == nil || ctx.Principal.Kind != "environment") {
+		if ctx.Principal == nil {
+			return nil, nil, store.Unauthorized("")
+		}
+		return nil, nil, store.Forbidden("아직 프로젝트에 연결되지 않은 환경 토큰이 필요해요")
+	}
+	if spec.Bundle == "environment_shared" && (ctx.Principal == nil || ctx.Principal.Kind != "environment" && ctx.Principal.Kind != "callsign") {
+		if ctx.Principal == nil {
+			return nil, nil, store.Unauthorized("")
+		}
+		return nil, nil, store.Forbidden("환경 token 또는 승인된 프로젝트 owner가 필요해요")
 	}
 	if spec.Bundle == "hub_admin" && (ctx.Principal == nil || ctx.Principal.Kind != "admin") {
 		if ctx.Principal == nil {
@@ -500,12 +512,26 @@ func Call(s *store.Store, name string, rawArgs any, ctx store.Ctx) (result map[s
 	case "hub_whoami":
 		p := ctx.Principal
 		return map[string]any{
-			"project_id":     p.ProjectID,
-			"callsign":       p.Callsign,
-			"kind":           p.CallsignKind,
-			"human_approved": p.HumanApproved,
-			"role":           p.Role,
+			"project_id":      p.ProjectID,
+			"callsign":        p.Callsign,
+			"kind":            p.CallsignKind,
+			"human_approved":  p.HumanApproved,
+			"role":            p.Role,
+			"credential_kind": map[bool]string{true: "environment", false: "callsign"}[p.EnvironmentID != ""],
+			"environment_id":  p.EnvironmentID,
 		}, nil
+	case "hub_environment_pairing_create":
+		return s.CreateEnvironmentPairing(ctx, strArg(clean, "callsign", ""), intArg(clean, "ttl_s", 900))
+	case "hub_environment_pair":
+		return s.PairEnvironment(ctx, strArg(clean, "code", ""))
+	case "hub_environment_grant_list":
+		return s.EnvironmentGrantList(ctx)
+	case "hub_environment_grant_revoke":
+		return s.RevokeEnvironmentGrant(ctx, strArg(clean, "grant_id", ""), intArg(clean, "expected_version", 0))
+	case "hub_environment_credential_rotate":
+		return s.RotateEnvironmentCredential(ctx)
+	case "hub_environment_revoke":
+		return s.RevokeEnvironment(ctx)
 	case "hub_wiki_ingest":
 		return s.WikiIngest(ctx, clean["pages"], strArg(clean, "summary", ""), strArg(clean, "request_id", ""))
 	case "hub_wiki_get":

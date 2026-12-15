@@ -297,6 +297,35 @@ var ToolOrder = []*ToolSpec{
 		Required:    []string{},
 	},
 	{
+		Name: "hub_environment_pairing_create", Bundle: "token",
+		Description: "현재 프로젝트의 승인된 human owner가 특정 콜사인에 일회성 환경 연결 코드를 발급한다.",
+		Properties:  map[string]map[string]any{"callsign": map[string]any{"type": "string"}, "ttl_s": map[string]any{"type": "integer"}},
+		Required:    []string{"callsign"},
+	},
+	{
+		Name: "hub_environment_pair", Bundle: "environment",
+		Description: "등록된 환경 토큰에 일회성 연결 코드를 묶어 project/callsign grant를 만든다.",
+		Properties:  map[string]map[string]any{"code": map[string]any{"type": "string"}},
+		Required:    []string{"code"},
+	},
+	{
+		Name: "hub_environment_grant_list", Bundle: "environment_shared", Description: "환경 token은 자신의 활성 연결, 승인된 project owner는 프로젝트 전체 환경 연결을 나열한다.",
+		Properties: map[string]map[string]any{}, Required: []string{},
+	},
+	{
+		Name: "hub_environment_grant_revoke", Bundle: "environment_shared", Description: "환경 token은 자기 연결, 승인된 project owner는 프로젝트 연결 하나를 폐기한다.",
+		Properties: map[string]map[string]any{"grant_id": map[string]any{"type": "string"}, "expected_version": map[string]any{"type": "integer"}},
+		Required:   []string{"grant_id", "expected_version"},
+	},
+	{
+		Name: "hub_environment_credential_rotate", Bundle: "environment_local", Description: "로컬 credential client 전용: 새 환경 token을 한 번 반환하고 기존 token은 최대 10분 뒤 만료한다.",
+		Properties: map[string]map[string]any{}, Required: []string{},
+	},
+	{
+		Name: "hub_environment_revoke", Bundle: "environment_local", Description: "로컬 credential client 전용: 현재 환경과 모든 credential/grant를 폐기한다.",
+		Properties: map[string]map[string]any{}, Required: []string{},
+	},
+	{
 		Name:        "hub_task_list",
 		Bundle:      "token",
 		Description: "task 목록 (status · assignee 로 거른다, assignee='' 는 맡은 이 없음).",

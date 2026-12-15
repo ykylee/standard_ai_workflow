@@ -114,6 +114,30 @@ def _register_callsign(store: Store, ctx: Ctx, a: dict[str, Any]) -> dict[str, A
     return store.register_callsign(ctx, a["project_id"], a["callsign"], a["kind"], a.get("label", ""), a.get("host", ""))
 
 
+def _environment_pairing_create(store: Store, ctx: Ctx, a: dict[str, Any]) -> dict[str, Any]:
+    return store.environment_pairing_create(ctx, a["callsign"], a.get("ttl_s", 900))
+
+
+def _environment_pair(store: Store, ctx: Ctx, a: dict[str, Any]) -> dict[str, Any]:
+    return store.environment_pair(ctx, a["code"])
+
+
+def _environment_grants(store: Store, ctx: Ctx, a: dict[str, Any]) -> dict[str, Any]:
+    return store.environment_grant_list(ctx)
+
+
+def _environment_grant_revoke(store: Store, ctx: Ctx, a: dict[str, Any]) -> dict[str, Any]:
+    return store.environment_grant_revoke(ctx, a["grant_id"], a["expected_version"])
+
+
+def _environment_credential_rotate(store: Store, ctx: Ctx, a: dict[str, Any]) -> dict[str, Any]:
+    return store.environment_credential_rotate(ctx)
+
+
+def _environment_revoke(store: Store, ctx: Ctx, a: dict[str, Any]) -> dict[str, Any]:
+    return store.environment_revoke(ctx)
+
+
 def _setup(ctx: Ctx, store: Store) -> Setup:
     return Setup(store, ctx.public_url)
 
@@ -163,7 +187,9 @@ def _whoami(store: Store, ctx: Ctx, a: dict[str, Any]) -> dict[str, Any]:
     p = ctx.principal
     assert p is not None
     return {"project_id": p.project_id, "callsign": p.callsign, "kind": p.callsign_kind,
-            "human_approved": p.human_approved, "role": p.role}
+            "human_approved": p.human_approved, "role": p.role,
+            "credential_kind": "environment" if p.environment_id else "callsign",
+            "environment_id": p.environment_id or ""}
 
 
 _TASK_VALUES = ("title", "status", "priority", "branch", "wbs", "wbs_exempt_reason", "description", "plan_md", "fields")
@@ -294,6 +320,15 @@ TOOLS: dict[str, ToolSpec] = {
                  {"invite": _STR, "bundle": _OBJ}, ("invite", "bundle"),
                  lambda s, c, a: _transfer().tool_import(s, c, a["invite"], a["bundle"])),
         ToolSpec("hub_whoami", "token", "이 토큰의 프로젝트 · 콜사인 · 권한.", {}, (), _whoami),
+        ToolSpec("hub_environment_pairing_create", "token", "현재 프로젝트의 승인된 human owner가 특정 콜사인에 일회성 환경 연결 코드를 발급한다.",
+                 {"callsign": _STR, "ttl_s": _INT}, ("callsign",), _environment_pairing_create),
+        ToolSpec("hub_environment_pair", "environment", "등록된 환경 토큰에 일회성 연결 코드를 묶어 project/callsign grant를 만든다.",
+                 {"code": _STR}, ("code",), _environment_pair),
+        ToolSpec("hub_environment_grant_list", "environment_shared", "환경 token은 자신의 활성 연결, 승인된 project owner는 프로젝트 전체 환경 연결을 나열한다.", {}, (), _environment_grants),
+        ToolSpec("hub_environment_grant_revoke", "environment_shared", "환경 token은 자기 연결, 승인된 project owner는 프로젝트 연결 하나를 폐기한다.",
+                 {"grant_id": _STR, "expected_version": _INT}, ("grant_id", "expected_version"), _environment_grant_revoke),
+        ToolSpec("hub_environment_credential_rotate", "environment_local", "로컬 credential client 전용: 새 환경 token을 한 번 반환하고 기존 token은 최대 10분 뒤 만료한다.", {}, (), _environment_credential_rotate),
+        ToolSpec("hub_environment_revoke", "environment_local", "로컬 credential client 전용: 현재 환경과 모든 credential/grant를 폐기한다.", {}, (), _environment_revoke),
         ToolSpec("hub_task_list", "token", "task 목록 (status · assignee 로 거른다, assignee='' 는 맡은 이 없음).",
                  {"status": _STR, "assignee": _STR, "limit": _INT}, (),
                  lambda s, c, a: s.task_list(c, a.get("status"), a.get("assignee"), a.get("limit", 100))),
@@ -525,7 +560,9 @@ def visible_tools(authenticated: bool | str | None) -> list[ToolSpec]:
     """Expose only tools available to the caller's credential scope."""
     kind = ("callsign" if authenticated else None) if isinstance(authenticated, bool) else authenticated
     return [t for t in TOOLS.values() if t.bundle == "bootstrap" or
-            (t.bundle == "token" and kind == "callsign") or (t.bundle == "hub_admin" and kind == "admin")]
+            (t.bundle == "token" and kind == "callsign") or (t.bundle == "environment" and kind == "environment") or
+            (t.bundle == "environment_shared" and kind in ("callsign", "environment")) or
+            (t.bundle == "hub_admin" and kind == "admin")]
 
 
 def prepare(store: Store, name: str, args: dict[str, Any], ctx: Ctx) -> tuple[ToolSpec, dict[str, Any]]:
@@ -537,6 +574,14 @@ def prepare(store: Store, name: str, args: dict[str, Any], ctx: Ctx) -> tuple[To
         if ctx.principal is None:
             raise unauthorized()
         raise HubError(403, "forbidden", "이 도구는 프로젝트 콜사인 토큰이 필요해요")
+    if spec.bundle in ("environment", "environment_local") and (ctx.principal is None or ctx.principal.kind != "environment"):
+        if ctx.principal is None:
+            raise unauthorized()
+        raise HubError(403, "forbidden", "이 도구는 아직 프로젝트에 연결되지 않은 환경 토큰이 필요해요")
+    if spec.bundle == "environment_shared" and (ctx.principal is None or ctx.principal.kind not in ("environment", "callsign")):
+        if ctx.principal is None:
+            raise unauthorized()
+        raise HubError(403, "forbidden", "환경 token 또는 승인된 프로젝트 owner가 필요해요")
     if spec.bundle == "hub_admin" and (ctx.principal is None or ctx.principal.kind != "admin"):
         if ctx.principal is None:
             raise unauthorized()

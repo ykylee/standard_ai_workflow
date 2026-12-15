@@ -48,16 +48,18 @@ var (
 )
 
 type Principal struct {
-	Kind          string
-	ProjectID     string
-	Callsign      string
-	CallsignKind  string
-	HumanApproved bool
-	Role          string
-	Name          string
-	AuthMode      string
-	AccountName   string
-	AccountLabel  string
+	Kind                    string
+	ProjectID               string
+	Callsign                string
+	CallsignKind            string
+	HumanApproved           bool
+	Role                    string
+	Name                    string
+	AuthMode                string
+	AccountName             string
+	AccountLabel            string
+	EnvironmentID           string
+	EnvironmentCredentialID string
 }
 
 type Ctx struct {
@@ -255,9 +257,13 @@ func (s *Store) RecordEvent(qe queryExec, ctx Ctx, projectID *string, targetKind
 	if ctx.ClientVersion != "" {
 		cvArg = ctx.ClientVersion
 	}
+	var environmentID any
+	if ctx.Principal != nil && ctx.Principal.EnvironmentID != "" {
+		environmentID = ctx.Principal.EnvironmentID
+	}
 	_, err := qe.Exec(
-		`INSERT INTO event (project_id, at, callsign, target_kind, target_id, op, before_json, after_json, via, client_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		pidArg, db.FormatISO(ctx.Now), who, targetKind, targetID, op, beforeArg, afterArg, ctx.Via, cvArg,
+		`INSERT INTO event (project_id, at, callsign, target_kind, target_id, op, before_json, after_json, via, client_version, environment_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		pidArg, db.FormatISO(ctx.Now), who, targetKind, targetID, op, beforeArg, afterArg, ctx.Via, cvArg, environmentID,
 	)
 	return err
 }
@@ -352,6 +358,68 @@ func (s *Store) Authenticate(token string, now *time.Time, clientVersion string)
 		return nil, nil
 	}
 	return nil, err
+}
+
+// AuthenticateRequest accepts existing project tokens and Hub environment credentials.
+// Environment credentials require an explicitly selected project/callsign grant.
+func (s *Store) AuthenticateRequest(token, projectID, callsign string, now *time.Time, clientVersion string) (*Principal, error) {
+	if token == "" {
+		return nil, nil
+	}
+	if now == nil {
+		n := time.Now().UTC()
+		now = &n
+	}
+	var envID, credentialID, credentialRevoked, envRevoked string
+	var expires sql.NullString
+	err := s.pool.QueryRow(
+		"SELECT ec.environment_id, ec.id, COALESCE(ec.revoked_at,''), COALESCE(e.revoked_at,''), ec.expires_at "+
+			"FROM hub_environment_credential ec JOIN hub_environment e ON e.id=ec.environment_id WHERE ec.token_hash=?",
+		HashToken(token),
+	).Scan(&envID, &credentialID, &credentialRevoked, &envRevoked, &expires)
+	if err == nil {
+		if credentialRevoked != "" || envRevoked != "" || (expires.Valid && expires.String <= db.FormatISO(*now)) {
+			return nil, &HubError{Status: 401, Code: "invalid_environment_credential", Message: "환경 자격 증명이 만료되었거나 폐기됐어요"}
+		}
+		if (projectID == "") != (callsign == "") {
+			return nil, &HubError{Status: 400, Code: "identity_required", Message: "프로젝트와 콜사인을 함께 지정해야 해요"}
+		}
+		if projectID == "" {
+			if _, err := s.pool.Exec("UPDATE hub_environment SET last_seen_at=? WHERE id=?", db.FormatISO(*now), envID); err != nil {
+				return nil, err
+			}
+			return &Principal{Kind: "environment", EnvironmentID: envID, EnvironmentCredentialID: credentialID}, nil
+		}
+		var pid, cid, kind, role string
+		var approved int
+		err = s.pool.QueryRow(
+			"SELECT c.project_id,c.id,c.kind,c.human_approved,c.role FROM hub_environment_grant g "+
+				"JOIN callsign c ON c.project_id=g.project_id AND c.id=g.callsign "+
+				"WHERE g.environment_id=? AND g.project_id=? AND g.callsign=? AND g.revoked_at IS NULL AND c.revoked_at IS NULL",
+			envID, projectID, callsign,
+		).Scan(&pid, &cid, &kind, &approved, &role)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, &HubError{Status: 403, Code: "environment_grant_required", Message: "이 환경은 선택한 프로젝트·콜사인에 연결되지 않았어요"}
+		}
+		if err != nil {
+			return nil, err
+		}
+		if _, err := s.pool.Exec("UPDATE hub_environment SET last_seen_at=? WHERE id=?", db.FormatISO(*now), envID); err != nil {
+			return nil, err
+		}
+		return &Principal{Kind: "callsign", ProjectID: pid, Callsign: cid, CallsignKind: kind, HumanApproved: approved != 0, Role: role, EnvironmentID: envID, EnvironmentCredentialID: credentialID}, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	p, err := s.Authenticate(token, now, clientVersion)
+	if err != nil || p == nil {
+		return p, err
+	}
+	if (projectID != "" || callsign != "") && (p.ProjectID != projectID || p.Callsign != callsign) {
+		return nil, &HubError{Status: 403, Code: "identity_mismatch", Message: "기존 콜사인 토큰의 프로젝트·콜사인과 선택자가 달라요"}
+	}
+	return p, nil
 }
 
 func (s *Store) WebPrincipal(name string) (*Principal, error) {
@@ -511,6 +579,10 @@ func (s *Store) RegisterProject(ctx Ctx, remoteURL, displayName, callsign, kind,
 		return nil, err
 	}
 	projectID := fmt.Sprintf("P-%s-%s", ctx.Now.Format("20060102"), hex.EncodeToString(rnd[:]))
+	var envID string
+	if ctx.Principal != nil && ctx.Principal.Kind == "environment" {
+		envID = ctx.Principal.EnvironmentID
+	}
 
 	return s.withWriteTx(func(tx *sql.Tx) (map[string]any, error) {
 		var existingPID string
@@ -552,12 +624,32 @@ func (s *Store) RegisterProject(ctx Ctx, remoteURL, displayName, callsign, kind,
 			map[string]any{"kind": kind, "role": "owner"}, &callsign); err != nil {
 			return nil, err
 		}
+		if envID != "" {
+			grantID, err := environmentID("EGR-")
+			if err != nil {
+				return nil, err
+			}
+			if _, err := tx.Exec("INSERT INTO hub_environment_grant(id,environment_id,project_id,callsign,created_by,created_at) VALUES(?,?,?,?,?,?)",
+				grantID, envID, projectID, callsign, callsign, nowISO); err != nil {
+				return nil, err
+			}
+			if err := s.RecordEvent(tx, ctx, &projectID, "environment_grant", grantID, "create", nil,
+				map[string]any{"environment_id": envID, "callsign": callsign, "created_by": "project_registration"}, nil); err != nil {
+				return nil, err
+			}
+		}
 		out := map[string]any{
-			"project_id": projectID,
-			"key":        key,
-			"callsign":   callsign,
-			"role":       "owner",
-			"token":      token,
+			"project_id":      projectID,
+			"key":             key,
+			"callsign":        callsign,
+			"role":            "owner",
+			"credential_kind": "callsign",
+		}
+		if envID == "" {
+			out["token"] = token
+		} else {
+			out["credential_kind"] = "environment"
+			out["environment_id"] = envID
 		}
 		if local {
 			out["local_key"] = true

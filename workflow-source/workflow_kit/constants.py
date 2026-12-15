@@ -48,4 +48,8 @@ PRESERVE_RELATIVE_PATHS: list[Path] = [
     Path("ai-workflow/memory/active"),
     Path("ai-workflow/WORKFLOW_INDEX.md"),
     Path("ai-workflow/README.md"),
+    # Custom harness instructions are owned by the applying repository.
+    Path(".workflow-kits/custom/project"),
+    Path(".workflow-kits/custom/local"),
+    Path(".workflow-kits/custom/SKILL.md"),  # legacy caller-customizable entry
 ]

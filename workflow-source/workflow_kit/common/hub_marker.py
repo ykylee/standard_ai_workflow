@@ -37,6 +37,8 @@ GUARDED_COMMANDS: frozenset[str] = frozenset({
 EXEMPT_COMMANDS: dict[str, str] = {
     "session-start": "표식을 보면 스스로 읽기 전용으로 돈다 (seed · 합류 · 진입점 · telemetry 를 건너뛴다)",
     "hub": "2.0 허브 자체",
+    "hub-environment": "전역 OS 사용자 환경 자격 증명을 관리하며 저장소별 1.x 쓰기 표식과 무관",
+    "hub-mcp-bridge": "원격 Hub MCP transport만 중계하며 저장소 파일을 쓰지 않는다",
     "doctor": "설치 진단 — 저장소 메모리를 쓰지 않는다",
     "dashboard": "읽기 · 보고", "dashboard-export": "읽기 · 보고", "alert": "읽기 · 보고",
     "plan-status": "읽기", "memory-index-query": "읽기", "graph-insights": "읽기", "consumer-metrics": "읽기",

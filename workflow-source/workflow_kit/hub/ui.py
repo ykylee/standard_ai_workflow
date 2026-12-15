@@ -294,6 +294,13 @@ def build_routes(store: Store, *, clock: Callable[[], datetime], web_token_name:
         _admin_only(p)
         return {"accounts": accounts.list_accounts()}
 
+    def get_environments(_request: Request, p: Principal, now: datetime, _b: Any) -> dict[str, Any]:
+        return store.environment_admin_list(Ctx(now=now, via="ui", principal=p))
+
+    def post_environment_decision(request: Request, p: Principal, now: datetime, b: dict[str, Any]) -> dict[str, Any]:
+        return store.environment_approval_decide(Ctx(now=now, via="ui", principal=p),
+                                                 request.path_params["environment_id"], b.get("decision", ""))
+
     def post_account_admin(request: Request, p: Principal, now: datetime, b: dict[str, Any]) -> dict[str, Any]:
         _admin_only(p)
         return accounts.set_admin(request.path_params["username"], b.get("admin"), now, _actor(p))
@@ -817,6 +824,8 @@ def build_routes(store: Store, *, clock: Callable[[], datetime], web_token_name:
         Route("/api/projects", api(get_projects), methods=["GET"]),
         Route("/api/accounts", api(get_accounts), methods=["GET"]),
         Route("/api/accounts/{username}/admin", api(post_account_admin, body=True), methods=["POST"]),
+        Route("/api/environments", api(get_environments), methods=["GET"]),
+        Route("/api/environments/{environment_id}/decision", api(post_environment_decision, body=True), methods=["POST"]),
         Route("/api/harness-reports", api(get_harness_reports), methods=["GET"]),
         Route("/api/harness-reports/{rid}/decision", api(post_harness_decision, body=True), methods=["POST"]),
         Route("/api/harness-people", api(get_harness_people), methods=["GET"]),

@@ -71,6 +71,7 @@ def register(args: argparse.Namespace) -> None:
         raise RuntimeError("등록 응답 Hub ID가 healthz와 다릅니다")
     put_credential(hub_id, url, token, environment_id)
     print(json.dumps({"hub_id": hub_id, "environment_id": environment_id,
+                      "approval_status": result.get("approval_status", "unknown"),
                       "credential_store": str(credential_path()), "token_saved": True}, ensure_ascii=False))
 
 

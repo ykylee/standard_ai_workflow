@@ -104,13 +104,73 @@ async function viewHarnesses() {
       el("div", { class: "row" }, el("button", { disabled: !people.length, onclick: () => decide("approve") }, "담당자를 지정하고 등록 승인"),
         el("button", { class: "danger", onclick: () => decide("reject") }, "거절")), result);
   });
-  render(el("section", { class: "card" }, el("h1", {}, "하네스 제보 검토"),
-    el("nav", { class: "nav-links" }, el("a", { href: "#/" }, "프로젝트"), el("a", { class: "on", href: "#/harnesses" }, "하네스 검토")),
+  render(el("section", { class: "card" }, el("h1", {}, "허브 관리자"),
+    adminNav("harnesses"),
+    el("h2", {}, "하네스 제보 검토"),
     el("p", {}, "승인은 사람 명부에 등록된 담당자를 한 명 이상 지정해야 해요."), addPerson,
     token ? el("button", { class: "ghost", onclick: () => { try { localStorage.removeItem(`hub:${appState.hubHost}:admin-token`); } catch (e) { /* 저장소 없음 */ } route(); } }, "관리자 토큰 지우기") : null),
     cards.length ? cards : el("section", { class: "card" }, el("p", { class: "muted" }, "대기 중인 제보가 없어요.")),
     accountAdmins(accountsRes.data.accounts || [], token),
     await callsignCleanup(token));
+}
+
+function adminNav(active) {
+  return el("nav", { class: "nav-links", "aria-label": "관리자 메뉴" },
+    el("a", { href: "#/" }, "프로젝트"),
+    el("a", { class: active === "harnesses" ? "on" : "", href: "#/harnesses", "aria-current": active === "harnesses" ? "page" : null }, "하네스 검토"),
+    el("a", { class: active === "environments" ? "on" : "", href: "#/environments", "aria-current": active === "environments" ? "page" : null }, "개발 환경"));
+}
+
+export async function viewEnvironments() {
+  setCrumbs([{ text: "프로젝트", href: "#/" }, { text: "개발 환경 관리" }]);
+  const token = storedAdminToken();
+  const session = await api("session", { token });
+  if (session.status !== 200 || session.data.principal?.kind !== "admin") {
+    render(el("section", { class: "card" }, el("h1", {}, "개발 환경 관리"),
+      alertBox("bad", "허브 관리자 로그인이 필요해요."),
+      el("a", { href: "#/harnesses" }, "관리자 로그인으로 이동")));
+    return;
+  }
+  const result = await api("environments", { token });
+  if (result.status !== 200) {
+    render(el("section", { class: "card" }, el("h1", {}, "개발 환경 관리"), adminNav("environments"), alertBox("bad", errorText(result))));
+    return;
+  }
+  setWho(session.data.principal);
+  adminLink.textContent = "관리 화면";
+  const environments = result.data.environments || [];
+  const cards = environments.map((environment) => {
+    const status = environment.approval_status;
+    const resultNode = el("div");
+    const decide = async (decision) => {
+      const response = await api(`environments/${encodeURIComponent(environment.environment_id)}/decision`, {
+        method: "POST", token, body: { decision },
+      });
+      if (response.status !== 200) { resultNode.replaceChildren(alertBox("bad", errorText(response))); return; }
+      appState.dirty = false;
+      route();
+    };
+    return el("article", { class: "card" },
+      el("div", { class: "row" }, el("h2", {}, environment.name), chip(status)),
+      el("p", { class: "muted mono" }, environment.environment_id),
+      el("dl", {},
+        el("dt", {}, "호스트"), el("dd", {}, environment.host_label || "—"),
+        el("dt", {}, "클라이언트"), el("dd", {}, environment.client_label || "—"),
+        el("dt", {}, "등록"), el("dd", {}, when(environment.created_at)),
+        el("dt", {}, "마지막 접속"), el("dd", {}, when(environment.last_seen_at) || "없음"),
+        el("dt", {}, "활성 연결"), el("dd", {}, `${environment.active_grants}개 프로젝트 콜사인`),
+        el("dt", {}, "활성 credential"), el("dd", {}, `${environment.active_credentials}개`),
+        environment.reviewed_at ? el("dt", {}, "검토 기록") : null,
+        environment.reviewed_at ? el("dd", {}, `${environment.reviewed_by || "관리자"} · ${when(environment.reviewed_at)}`) : null),
+      environment.revoked_at ? alertBox("warn", `폐기됨 · ${environment.revoked_at}`) : null,
+      status === "pending" ? el("div", { class: "row" },
+        el("button", { onclick: () => decide("approve") }, "개발 환경 승인")) : null,
+      resultNode);
+  });
+  render(el("section", { class: "card" }, el("h1", {}, "허브 관리자"), adminNav("environments"),
+    el("h2", {}, "개발 환경 관리"),
+    el("p", { class: "muted" }, "새 환경은 승인 전까지 MCP 인증과 프로젝트 연결이 제한돼요. 검토 후 승인하면 등록 때 발급된 환경 credential을 사용할 수 있어요.")),
+    cards.length ? cards : el("section", { class: "card" }, el("p", { class: "muted" }, "등록된 개발 환경이 없어요.")));
 }
 
 // 계정 관리자 권한 — 관리자(토큰 또는 관리자 계정)가 주고 거둔다. 거두면 그 계정의 다음 요청부터 일반 계정이다.

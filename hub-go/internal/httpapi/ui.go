@@ -126,6 +126,21 @@ func (s *Server) handleUIAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSONResponse(w, http.StatusOK, map[string]any{"accounts": list})
+	case "/api/environments":
+		if principal.Kind != "admin" {
+			writeScreenError(w, store.Forbidden(adminOnlyMessage))
+			return
+		}
+		if r.Method != http.MethodGet {
+			writeJSONResponse(w, http.StatusMethodNotAllowed, map[string]any{"error_code": "method_not_allowed", "message": "GET 만 지원해요", "detail": map[string]any{}})
+			return
+		}
+		result, err := s.cfg.Store.EnvironmentAdminList(store.Ctx{Now: now, Via: "ui", Principal: principal})
+		if err != nil {
+			writeScreenError(w, err)
+			return
+		}
+		writeJSONResponse(w, http.StatusOK, result)
 	case "/api/harness-reports":
 		if principal.Kind != "admin" {
 			writeScreenError(w, store.Forbidden(adminOnlyMessage))
@@ -189,6 +204,10 @@ func (s *Server) handleUIAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSONResponse(w, http.StatusOK, result)
 	default:
+		if rest, ok := strings.CutPrefix(r.URL.Path, "/api/environments/"); ok && strings.HasSuffix(rest, "/decision") && strings.Count(rest, "/") == 1 {
+			s.handleEnvironmentDecisionUIAPI(w, r, principal, strings.TrimSuffix(rest, "/decision"), now)
+			return
+		}
 		if rest, ok := strings.CutPrefix(r.URL.Path, "/api/accounts/"); ok && strings.HasSuffix(rest, "/admin") && strings.Count(rest, "/") == 1 {
 			s.handleAccountAdminUIAPI(w, r, principal, strings.TrimSuffix(rest, "/admin"), now)
 			return
@@ -202,6 +221,33 @@ func (s *Server) handleUIAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 const adminOnlyMessage = "허브 관리자(admin 토큰 또는 관리자 계정)만 할 수 있다"
+
+func (s *Server) handleEnvironmentDecisionUIAPI(w http.ResponseWriter, r *http.Request, principal *store.Principal, environmentID string, now time.Time) {
+	if principal.Kind != "admin" {
+		writeScreenError(w, store.Forbidden(adminOnlyMessage))
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeJSONResponse(w, http.StatusMethodNotAllowed, map[string]any{"error_code": "method_not_allowed", "message": "POST 만 지원해요", "detail": map[string]any{}})
+		return
+	}
+	body, err := readScreenJSON(r)
+	if err != nil {
+		writeScreenError(w, err)
+		return
+	}
+	decision, ok := body["decision"].(string)
+	if !ok {
+		writeScreenError(w, store.InvalidField("decision", "approve"))
+		return
+	}
+	result, err := s.cfg.Store.DecideEnvironmentApproval(store.Ctx{Now: now, Via: "ui", Principal: principal}, environmentID, decision)
+	if err != nil {
+		writeScreenError(w, err)
+		return
+	}
+	writeJSONResponse(w, http.StatusOK, result)
+}
 
 // sessionAccount is the logged-in account behind the browser's session cookie (nil when there is none).
 func (s *Server) sessionAccount(r *http.Request, now time.Time) (*store.HubAccount, error) {

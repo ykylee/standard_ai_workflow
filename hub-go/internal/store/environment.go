@@ -66,7 +66,7 @@ func (s *Store) RegisterEnvironment(name, hostLabel, clientLabel string, now tim
 		return nil, err
 	}
 	_, err = s.withWriteTx(func(tx *sql.Tx) (map[string]any, error) {
-		if _, err := tx.Exec("INSERT INTO hub_environment(id,name,host_label,client_label,created_at) VALUES(?,?,?,?,?)",
+		if _, err := tx.Exec("INSERT INTO hub_environment(id,name,host_label,client_label,created_at,approval_status) VALUES(?,?,?,?,?,'pending')",
 			envID, name, hostLabel, clientLabel, db.FormatISO(now)); err != nil {
 			return nil, err
 		}
@@ -88,7 +88,86 @@ func (s *Store) RegisterEnvironment(name, hostLabel, clientLabel string, now tim
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"hub_id": hubID, "environment_id": envID, "token": token}, nil
+	return map[string]any{"hub_id": hubID, "environment_id": envID, "approval_status": "pending", "token": token}, nil
+}
+
+// EnvironmentAdminList returns registered environments without credentials or grant secrets.
+func (s *Store) EnvironmentAdminList(ctx Ctx) (map[string]any, error) {
+	if ctx.Principal == nil || ctx.Principal.Kind != "admin" {
+		return nil, Forbidden("허브 관리자만 개발 환경을 관리할 수 있어요")
+	}
+	rows, err := s.pool.Query(`SELECT e.id,e.name,e.host_label,e.client_label,e.created_at,
+		COALESCE(e.last_seen_at,''),COALESCE(e.revoked_at,''),e.approval_status,
+		COALESCE(e.reviewed_at,''),COALESCE(e.reviewed_by,''),
+		(SELECT COUNT(*) FROM hub_environment_credential c WHERE c.environment_id=e.id AND c.revoked_at IS NULL AND (c.expires_at IS NULL OR c.expires_at>?)),
+		(SELECT COUNT(*) FROM hub_environment_grant g WHERE g.environment_id=e.id AND g.revoked_at IS NULL)
+		FROM hub_environment e ORDER BY CASE e.approval_status WHEN 'pending' THEN 0 ELSE 1 END,e.created_at DESC,e.id`, db.FormatISO(ctx.Now))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	environments := []map[string]any{}
+	for rows.Next() {
+		var id, name, host, client, created, lastSeen, revoked, status, reviewedAt, reviewedBy string
+		var credentials, grants int
+		if err := rows.Scan(&id, &name, &host, &client, &created, &lastSeen, &revoked, &status, &reviewedAt, &reviewedBy, &credentials, &grants); err != nil {
+			return nil, err
+		}
+		environments = append(environments, map[string]any{
+			"environment_id": id, "name": name, "host_label": host, "client_label": client,
+			"created_at": created, "last_seen_at": emptyStringNil(lastSeen), "revoked_at": emptyStringNil(revoked),
+			"approval_status": status, "reviewed_at": emptyStringNil(reviewedAt), "reviewed_by": emptyStringNil(reviewedBy),
+			"active_credentials": credentials, "active_grants": grants,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return map[string]any{"environments": environments}, nil
+}
+
+func emptyStringNil(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
+}
+
+// DecideEnvironmentApproval approves or rejects a pending environment registration.
+func (s *Store) DecideEnvironmentApproval(ctx Ctx, environmentID, decision string) (map[string]any, error) {
+	if ctx.Principal == nil || ctx.Principal.Kind != "admin" {
+		return nil, Forbidden("허브 관리자만 개발 환경을 승인할 수 있어요")
+	}
+	if decision != "approve" {
+		return nil, InvalidField("decision", "approve")
+	}
+	status := "approved"
+	actor := ctx.Principal.Name
+	if actor == "" {
+		actor = "hub-admin"
+	}
+	eventActor := "admin:" + actor
+	result, err := s.withWriteTx(func(tx *sql.Tx) (map[string]any, error) {
+		var current string
+		if err := tx.QueryRow("SELECT approval_status FROM hub_environment WHERE id=?", environmentID).Scan(&current); errors.Is(err, sql.ErrNoRows) {
+			return nil, NotFound("개발 환경이 없어요: " + environmentID)
+		} else if err != nil {
+			return nil, err
+		}
+		if current != "pending" {
+			return nil, &HubError{Status: 409, Code: "environment_already_reviewed", Message: "이미 검토한 개발 환경이에요 — 최신 목록을 확인해 주세요"}
+		}
+		at := db.FormatISO(ctx.Now)
+		if _, err := tx.Exec("UPDATE hub_environment SET approval_status=?,reviewed_at=?,reviewed_by=?,version=version+1 WHERE id=? AND approval_status='pending'",
+			status, at, actor, environmentID); err != nil {
+			return nil, err
+		}
+		if err := s.RecordEvent(tx, ctx, nil, "environment", environmentID, decision, map[string]any{"approval_status": current}, map[string]any{"approval_status": status}, &eventActor); err != nil {
+			return nil, err
+		}
+		return map[string]any{"environment_id": environmentID, "approval_status": status, "reviewed_at": at, "reviewed_by": actor}, nil
+	})
+	return result, err
 }
 
 // CreateEnvironmentPairing issues a short-lived, single-use code for one callsign.

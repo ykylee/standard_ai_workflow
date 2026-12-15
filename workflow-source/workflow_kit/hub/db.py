@@ -743,10 +743,18 @@ ALTER TABLE event ADD COLUMN environment_id TEXT;
 INSERT OR IGNORE INTO meta (key, value) VALUES ('hub_id', '');
 """
 
+#: 판 24 — 신규 환경 등록은 허브 관리자 검토를 거친다.
+_V24 = """
+ALTER TABLE hub_environment ADD COLUMN approval_status TEXT NOT NULL DEFAULT 'approved'
+    CHECK (approval_status IN ('pending','approved'));
+ALTER TABLE hub_environment ADD COLUMN reviewed_at TEXT;
+ALTER TABLE hub_environment ADD COLUMN reviewed_by TEXT;
+"""
+
 #: 판 순서 = 목록 순서. 판 n = ``MIGRATIONS[n-1]`` (SQL 스크립트).
 #: ``executescript`` 는 열린 트랜잭션을 먼저 커밋하므로, 판 하나의 원자성은
 #: 스크립트 **안의** ``BEGIN IMMEDIATE … COMMIT`` 으로 만든다 (:func:`_apply`).
-MIGRATIONS: list[str] = [_V1, _V2, _V3, _V4, _V5, _V6, _V7, _V8, _V9, _V10, _V11, _V12, _V13, _V14, _V15, _V16, _V17, _V18, _V19, _V20, _V21, _V22, _V23]
+MIGRATIONS: list[str] = [_V1, _V2, _V3, _V4, _V5, _V6, _V7, _V8, _V9, _V10, _V11, _V12, _V13, _V14, _V15, _V16, _V17, _V18, _V19, _V20, _V21, _V22, _V23, _V24]
 
 
 def latest_version() -> int:

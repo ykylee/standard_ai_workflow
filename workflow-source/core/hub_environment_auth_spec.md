@@ -13,18 +13,18 @@
 2. 환경 token은 `environment`만 인증한다. project, callsign, role 권한을 포함하지 않는다.
 3. tool의 project scope는 매 호출에서 선택하고 `environment_grant` 및 현재 `callsign` 상태로 다시 확인한다.
 4. 기존 호출 이력의 행위 주체, task owner, human approval, project role은 callsign이다. 환경 ID는 인증 출처/수명 주기를 추가로 기록한다.
-5. 환경 등록만으로 grant는 생기지 않는다. 모든 매칭/미매칭/폐기 판정은 fail closed다.
+5. 환경 등록만으로 grant는 생기지 않는다. 신규 환경은 관리자 승인 전까지 environment token 작업이 거절된다. 모든 매칭/미매칭/폐기 판정은 fail closed다.
 6. token 원문과 pairing code 원문을 DB·로그·MCP 설정·git 경로에 저장하지 않는다.
 7. Python Hub와 Go Hub는 schema, routes, response/error codes, MCP schemas, 권한, audit 결과가 같다.
 8. 현재 callsign token 인증은 migration window 동안 보존한다. legacy token으로 처리된 요청은 기존처럼 callsign만 actor로 가진다.
 
 ## 2. DB schema
 
-구현은 schema version 22에서 V23을 추가한다. 양 runtime의 migration head는 동일하며, migrations는 PostgreSQL/SQLite 공통으로 transaction 안에서 수행한다.
+구현은 schema version 22에서 V23을 추가하고 V24에서 개발 환경 관리자 검토 상태를 더한다. 기존 환경은 기본 승인 상태로 유지하고 신규 등록만 `pending`으로 만든다. 양 runtime의 migration head는 동일하며, migrations는 PostgreSQL/SQLite 공통으로 transaction 안에서 수행한다.
 
 | table | 칼럼/제약 |
 |---|---|
-| `environment` | `id` (`ENV-<ULID>`), `name`, `host_label`?, `client_label`?, `created_at`, `last_seen_at`, `revoked_at`, `version` |
+| `environment` | `id` (`ENV-<ULID>`), `name`, `host_label`?, `client_label`?, `created_at`, `last_seen_at`, `revoked_at`, `version`, `approval_status` (`pending|approved`), `reviewed_at`?, `reviewed_by`? |
 | `environment_credential` | `id`, `environment_id`, `token_hash` unique, `created_at`, `expires_at`?, `revoked_at`; hash만 저장 |
 | `environment_grant` | `id`, `environment_id`, `project_id`, `callsign`, `created_by`, `created_at`, `revoked_at`; `(environment_id, project_id, callsign)` 활성 중복 금지, `(project_id,callsign)` callsign FK |
 | `environment_pairing` | `code_hash` unique, `project_id`, `callsign`, `issued_by`, `created_at`, `expires_at`, `consumed_by_environment`?, `consumed_at`?, `revoked_at`?; 원문은 응답에서 한 번 |
@@ -63,6 +63,7 @@ token hash -> active environment + credential
 | 실패 | HTTP | error |
 |---|---:|---|
 | unknown/revoked/expired token | 401 | `invalid_environment_credential` |
+| pending environment | 403 | `environment_pending_approval` |
 | project/callsign selector missing or malformed | 400 | `identity_required` |
 | grant absent/revoked or project/callsign mismatch | 403 | `environment_grant_required` |
 | callsign revoked or approval removed | 403 | existing callsign forbidden error |
@@ -77,7 +78,9 @@ MCP와 HTTP가 같은 도구 handler를 사용한다는 `hub_spec.md` 불변 조
 
 | Route/tool | 인증/권한 | 계약 |
 |---|---|---|
-| `POST /v1/environments/register` | 인증 없음, rate limited | 환경 메타데이터 검증 → `environment`와 credential hash 생성 → `{environment_id, token}` 반환. grant 없음. token 원문은 이 응답에서 한 번 |
+| `POST /v1/environments/register` | 인증 없음, rate limited | 환경 메타데이터 검증 → `pending` 환경과 credential hash 생성 → `{environment_id, approval_status, token}` 반환. grant 없음. token 원문은 이 응답에서 한 번 |
+| `GET /api/environments` | 허브 system admin | token 원문 없이 개발 환경·연결 수·검토 상태 목록 |
+| `POST /api/environments/{id}/decision` | 허브 system admin | pending 환경을 승인하고 검토자·시각 및 audit event 기록. 이미 검토한 건은 409 |
 | `hub_environment_pairing_create(project, callsign, ttl)` | 해당 project의 승인된 human owner | callsign scope를 고정한 one-time code 발급; code 원문 한 번 반환 |
 | `hub_environment_pair(code)` | valid environment token, 아직 grant 없어도 허용 | code hash compare + expiry/Hub/project/callsign 확인 + 소비 + grant 생성 원자 처리. 재사용/경합 loser는 거절 |
 | `hub_environment_grant_list` | 환경 token(자기 grants) 또는 project owner(해당 project) | 원문 code/token 제외한 연결 목록 |

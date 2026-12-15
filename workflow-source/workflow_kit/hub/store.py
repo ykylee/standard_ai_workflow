@@ -181,14 +181,47 @@ class Store:
         cred_id = "ECR-" + secrets.token_hex(12)
         token = new_token()
         with self.write() as conn:
-            conn.execute("INSERT INTO hub_environment (id,name,host_label,client_label,created_at) VALUES (?,?,?,?,?)",
+            conn.execute("INSERT INTO hub_environment (id,name,host_label,client_label,created_at,approval_status) VALUES (?,?,?,?,?,'pending')",
                          (env_id, name, host_label, client_label, _iso(now)))
             conn.execute("INSERT INTO hub_environment_credential (id,environment_id,token_hash,created_at) VALUES (?,?,?,?)",
                          (cred_id, env_id, hash_token(token), _iso(now)))
             ctx = Ctx(now=now, via="environment_register", principal=Principal(kind="environment", environment_id=env_id))
             self._event(conn, ctx, None, "environment", env_id, "register", None,
                         {"name": name, "host_label": host_label, "client_label": client_label})
-        return {"hub_id": self.ensure_hub_id(), "environment_id": env_id, "token": token}
+        return {"hub_id": self.ensure_hub_id(), "environment_id": env_id, "approval_status": "pending", "token": token}
+
+    def environment_admin_list(self, ctx: Ctx) -> dict[str, Any]:
+        if ctx.principal is None or ctx.principal.kind != "admin":
+            raise forbidden("허브 관리자만 개발 환경을 관리할 수 있어요")
+        with self.read() as conn:
+            environments = [dict(row) for row in conn.execute(
+                "SELECT e.id AS environment_id,e.name,e.host_label,e.client_label,e.created_at,e.last_seen_at,e.revoked_at,"
+                "e.approval_status,e.reviewed_at,e.reviewed_by,"
+                "(SELECT COUNT(*) FROM hub_environment_credential c WHERE c.environment_id=e.id AND c.revoked_at IS NULL AND (c.expires_at IS NULL OR c.expires_at>?)) AS active_credentials,"
+                "(SELECT COUNT(*) FROM hub_environment_grant g WHERE g.environment_id=e.id AND g.revoked_at IS NULL) AS active_grants "
+                "FROM hub_environment e ORDER BY CASE e.approval_status WHEN 'pending' THEN 0 ELSE 1 END,e.created_at DESC,e.id", (_iso(ctx.now),)
+            )]
+        return {"environments": environments}
+
+    def environment_approval_decide(self, ctx: Ctx, environment_id: str, decision: str) -> dict[str, Any]:
+        if ctx.principal is None or ctx.principal.kind != "admin":
+            raise forbidden("허브 관리자만 개발 환경을 승인할 수 있어요")
+        if decision != "approve":
+            raise invalid_field("decision", "approve")
+        status = "approved"
+        actor = ctx.principal.name or "hub-admin"
+        with self.write() as conn:
+            row = conn.execute("SELECT approval_status FROM hub_environment WHERE id=?", (environment_id,)).fetchone()
+            if row is None:
+                raise not_found(f"개발 환경이 없어요: {environment_id}")
+            if row["approval_status"] != "pending":
+                raise HubError(409, "environment_already_reviewed", "이미 검토한 개발 환경이에요 — 최신 목록을 확인해 주세요")
+            at = _iso(ctx.now)
+            conn.execute("UPDATE hub_environment SET approval_status=?,reviewed_at=?,reviewed_by=?,version=version+1 WHERE id=? AND approval_status='pending'",
+                         (status, at, actor, environment_id))
+            self._event(conn, ctx, None, "environment", environment_id, decision,
+                        {"approval_status": "pending"}, {"approval_status": status}, f"admin:{actor}")
+        return {"environment_id": environment_id, "approval_status": status, "reviewed_at": at, "reviewed_by": actor}
 
     def environment_pairing_create(self, ctx: Ctx, callsign: str, ttl_s: int = 900) -> dict[str, Any]:
         p = self._need_callsign(ctx)
@@ -335,7 +368,7 @@ class Store:
         at = _iso(now)
         with self.read() as conn:
             credential = conn.execute(
-                "SELECT ec.id AS credential_id, ec.environment_id, ec.revoked_at AS credential_revoked, ec.expires_at, e.revoked_at AS environment_revoked "
+                "SELECT ec.id AS credential_id, ec.environment_id, ec.revoked_at AS credential_revoked, ec.expires_at, e.revoked_at AS environment_revoked, e.approval_status "
                 "FROM hub_environment_credential ec JOIN hub_environment e ON e.id = ec.environment_id "
                 "WHERE ec.token_hash = ?",
                 (token_hash,),
@@ -355,6 +388,8 @@ class Store:
             if credential["credential_revoked"] or credential["environment_revoked"] or (
                     credential["expires_at"] is not None and credential["expires_at"] <= at):
                 raise HubError(401, "invalid_environment_credential", "환경 자격 증명이 만료되었거나 폐기됐어요")
+            if credential["approval_status"] != "approved":
+                raise HubError(403, "environment_pending_approval", "개발 환경이 허브 관리자 승인 대기 중이거나 거절됐어요")
             if bool(project_id) != bool(callsign):
                 raise HubError(400, "identity_required", "프로젝트와 콜사인을 함께 지정해야 해요")
             if not project_id:

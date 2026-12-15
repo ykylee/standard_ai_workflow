@@ -36,6 +36,14 @@ def main() -> int:
             project_id, owner_token = owner["project_id"], owner["token"]
             registration = store.register_environment("developer laptop", "yklee-mac", "codex", now)
             env_id, token = registration["environment_id"], registration["token"]
+            try:
+                store.authenticate_request(token, now)
+                raise AssertionError("pending environment credential was accepted")
+            except HubError as exc:
+                assert exc.code == "environment_pending_approval"
+            admin = Ctx(now=now, via="test", principal=store.authenticate(
+                store.issue_hub_token("admin", "reviewer", now), now))
+            store.environment_approval_decide(admin, env_id, "approve")
             assert registration["hub_id"] == store.ensure_hub_id()
             profile_path = Path(temp) / "secure" / "workflow-hub" / "credentials.json"
             assert validate_hub_url("http://127.0.0.1:8770/workflow/") == "http://127.0.0.1:8770/workflow"
@@ -57,6 +65,7 @@ def main() -> int:
             except RuntimeError:
                 pass
             fresh = store.register_environment("new laptop", "yklee-new", "codex", now)
+            store.environment_approval_decide(admin, fresh["environment_id"], "approve")
             fresh_ctx = Ctx(now=now, via="mcp", principal=store.authenticate_request(fresh["token"], now))
             created_with_environment = store.register_project(
                 fresh_ctx, "https://github.com/acme/environment-created-project", "Environment Created",

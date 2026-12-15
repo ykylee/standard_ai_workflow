@@ -136,6 +136,9 @@ func TestEnvironmentRegistrationAndPairingHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	envToken := env["token"].(string)
+	if env["approval_status"] != "pending" {
+		t.Fatalf("new environment approval_status=%v, want pending", env["approval_status"])
+	}
 	pairing := doReq(t, srv, http.MethodPost, "/v1/tools/hub_environment_pairing_create", ownerToken,
 		[]byte(`{"callsign":"owner-human"}`), nil)
 	if pairing.Code != http.StatusOK {
@@ -146,6 +149,20 @@ func TestEnvironmentRegistrationAndPairingHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	paired := doReq(t, srv, http.MethodPost, "/v1/environments/pair", envToken,
+		[]byte(fmt.Sprintf(`{"code":%q}`, pair["code"])), nil)
+	if paired.Code != http.StatusForbidden || !strings.Contains(paired.Body.String(), "environment_pending_approval") {
+		t.Fatalf("pending environment pair status=%d body=%s", paired.Code, paired.Body.String())
+	}
+	adminToken, err := st.IssueHubToken("admin", "environment-reviewer", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decision := doReq(t, srv, http.MethodPost, "/api/environments/"+env["environment_id"].(string)+"/decision", adminToken,
+		[]byte(`{"decision":"approve"}`), map[string]string{"Content-Type": "application/json"})
+	if decision.Code != http.StatusOK {
+		t.Fatalf("environment approval status=%d body=%s", decision.Code, decision.Body.String())
+	}
+	paired = doReq(t, srv, http.MethodPost, "/v1/environments/pair", envToken,
 		[]byte(fmt.Sprintf(`{"code":%q}`, pair["code"])), nil)
 	if paired.Code != http.StatusOK {
 		t.Fatalf("environment pair status=%d body=%s", paired.Code, paired.Body.String())

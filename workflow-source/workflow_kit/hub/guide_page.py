@@ -115,7 +115,7 @@ def render_setup_md(public_url: str) -> str:
 
 ## 환경별 MCP 토큰 (신규 연결)
 
-프로젝트 토큰을 여러 작업 환경에서 공유하지 않는다. 새 환경은 허브별 토큰을 OS 사용자 credential 저장소에 한 번 등록한다. 새 프로젝트면 환경 credential로 owner callsign을 만들고, 기존 프로젝트면 owner가 발급한 짧은 일회성 pairing code로 필요한 callsign만 연결한다. 기존 프로젝트 owner는 승인된 human owner MCP 연결에서 `hub_environment_pairing_create` 를 호출해 코드를 만든다.
+프로젝트 토큰을 여러 작업 환경에서 공유하지 않는다. 새 환경은 허브별 토큰을 OS 사용자 credential 저장소에 한 번 등록한다. 등록 직후에는 관리자 승인 대기 상태이므로, 시스템 관리자가 관리자 화면의 **개발 환경** 메뉴에서 승인해야 pairing 및 MCP 사용이 가능하다. 새 프로젝트면 승인된 환경 credential로 owner callsign을 만들고, 기존 프로젝트면 owner가 발급한 짧은 일회성 pairing code로 필요한 callsign만 연결한다. 기존 프로젝트 owner는 승인된 human owner MCP 연결에서 `hub_environment_pairing_create` 를 호출해 코드를 만든다.
 
 ```sh
 workflow-hub-environment register --url {base} --name "개발 노트북" --client-label codex

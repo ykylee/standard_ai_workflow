@@ -710,7 +710,15 @@ ALTER TABLE event ADD COLUMN environment_id TEXT;
 INSERT OR IGNORE INTO meta (key, value) VALUES ('hub_id', '');
 `
 
-var Migrations = []string{V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23}
+// V24 adds administrator review for newly registered development environments.
+const V24 = `
+ALTER TABLE hub_environment ADD COLUMN approval_status TEXT NOT NULL DEFAULT 'approved'
+    CHECK (approval_status IN ('pending','approved'));
+ALTER TABLE hub_environment ADD COLUMN reviewed_at TEXT;
+ALTER TABLE hub_environment ADD COLUMN reviewed_by TEXT;
+`
+
+var Migrations = []string{V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24}
 
 func LatestVersion() int {
 	return len(Migrations)

@@ -370,16 +370,19 @@ func (s *Store) AuthenticateRequest(token, projectID, callsign string, now *time
 		n := time.Now().UTC()
 		now = &n
 	}
-	var envID, credentialID, credentialRevoked, envRevoked string
+	var envID, credentialID, credentialRevoked, envRevoked, approvalStatus string
 	var expires sql.NullString
 	err := s.pool.QueryRow(
-		"SELECT ec.environment_id, ec.id, COALESCE(ec.revoked_at,''), COALESCE(e.revoked_at,''), ec.expires_at "+
+		"SELECT ec.environment_id, ec.id, COALESCE(ec.revoked_at,''), COALESCE(e.revoked_at,''), e.approval_status, ec.expires_at "+
 			"FROM hub_environment_credential ec JOIN hub_environment e ON e.id=ec.environment_id WHERE ec.token_hash=?",
 		HashToken(token),
-	).Scan(&envID, &credentialID, &credentialRevoked, &envRevoked, &expires)
+	).Scan(&envID, &credentialID, &credentialRevoked, &envRevoked, &approvalStatus, &expires)
 	if err == nil {
 		if credentialRevoked != "" || envRevoked != "" || (expires.Valid && expires.String <= db.FormatISO(*now)) {
 			return nil, &HubError{Status: 401, Code: "invalid_environment_credential", Message: "환경 자격 증명이 만료되었거나 폐기됐어요"}
+		}
+		if approvalStatus != "approved" {
+			return nil, &HubError{Status: 403, Code: "environment_pending_approval", Message: "개발 환경이 허브 관리자 승인 대기 중이거나 거절됐어요"}
 		}
 		if (projectID == "") != (callsign == "") {
 			return nil, &HubError{Status: 400, Code: "identity_required", Message: "프로젝트와 콜사인을 함께 지정해야 해요"}

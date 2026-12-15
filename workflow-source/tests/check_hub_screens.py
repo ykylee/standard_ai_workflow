@@ -67,6 +67,7 @@ SCREENS: dict[str, tuple[str, str]] = {
     "viewIdeas": ("p/{pid}/ideas", "이력 화면에서 검색할 수 있으면 좋겠다"), "viewRoadmap": ("p/{pid}/roadmap", "허브 화면 재정비"), "viewCallsign": ("p/{pid}/c/bot-a", "bot-a"), "viewGuide": ("p/{pid}/guide", "지침"),
     "viewWiki": ("p/{pid}/w", "온보딩 안내"), "viewKnowledge": ("p/{pid}/k/{ref}", "온보딩 안내"), "viewDcrs": ("p/{pid}/dcr", "ADR 확정을 승인 즉시로 바꾸기"),
     "viewWikiPage": ("p/{pid}/wp/topics%2Fone.md", "온보딩 안내"), "viewTask": ("p/{pid}/t/{tid}", "답이 반영된다"), "viewEvents": ("p/{pid}/events", "register"),
+    "viewEnvironments": ("environments", "개발 환경 관리"),
 }
 PROBE = """<script>
 window.addEventListener('error',e=>document.documentElement.dataset.err=(document.documentElement.dataset.err||'')+e.message+';');
@@ -208,6 +209,9 @@ def seed(hub: Hub, db: Path, impl: str) -> dict[str, str]:
     bot = hub.call("hub_callsign_register", {"project_id": pid, "callsign": "bot-a", "kind": "agent"})[1]["token"]
     _, _, head = ui._req(hub.base, "/api/account/enroll", method="POST", token=owner,
                          body={"username": f"scr-{impl}", "display_name": "Owner", "password": "long-test-password-123"})
+    # 관리자 전용 화면(개발 환경 포함)도 같은 브라우저 쿠키로 렌더링한다.
+    with sqlite3.connect(db) as c:
+        c.execute("UPDATE hub_account SET is_admin=1 WHERE username=?", (f"scr-{impl}",))
 
     def must(name: str, args: dict[str, Any], tok: str) -> dict[str, Any]:
         st, out, _ = hub.call(name, args, tok)

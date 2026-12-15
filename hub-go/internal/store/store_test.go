@@ -180,8 +180,23 @@ func TestEnvironmentCredentialPairScopeRotateAndRevoke(t *testing.T) {
 		t.Fatal(err)
 	}
 	envToken := created["token"].(string)
+	adminToken, err := st.IssueHubToken("admin", "reviewer", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin, err := st.Authenticate(adminToken, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminCtx := Ctx{Now: now, Via: "test", Principal: admin}
+	if _, err := st.DecideEnvironmentApproval(adminCtx, created["environment_id"].(string), "approve"); err != nil {
+		t.Fatal(err)
+	}
 	newEnv, err := st.RegisterEnvironment("new laptop", "yklee-new", "codex", now)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DecideEnvironmentApproval(adminCtx, newEnv["environment_id"].(string), "approve"); err != nil {
 		t.Fatal(err)
 	}
 	newPrincipal, err := st.AuthenticateRequest(newEnv["token"].(string), "", "", &now, "")

@@ -4,7 +4,7 @@
 
 import { appState, setRoute, api, el, alertBox, render, showRefreshNotice } from "./hub_core.js";
 import { viewConfirmations, viewDecisions, viewIdeas, viewGuide, viewDcrs } from "./hub_decide.js";
-import { viewHarnesses, viewOrchestration, viewCallsign } from "./hub_orch.js";
+import { viewHarnesses, viewEnvironments, viewOrchestration, viewCallsign } from "./hub_orch.js";
 import {
   viewProjects, viewProject, viewRoadmap, viewWiki, viewKnowledge,
   viewWikiPage, viewTask, viewEvents,
@@ -24,6 +24,8 @@ async function route(opts) {
   try {
     if (parts[0] === "harnesses") {
       await viewHarnesses();
+    } else if (parts[0] === "environments") {
+      await viewEnvironments();
     } else if (parts[0] === "p" && parts[1]) {
       if (parts[2] === "t" && parts[3]) await viewTask(parts[1], parts[3]);
       else if (parts[2] === "orch") await viewOrchestration(parts[1], hashUrl.searchParams.get("focus"));

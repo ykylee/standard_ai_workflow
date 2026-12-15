@@ -16,6 +16,8 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- feat(hub): manage environments and issue pairing codes (b690bf08)
+- feat(hub): manage reported harness history (a7b5d7d5)
 - feat(hub): require admin approval for environments (f023af9e)
 - feat(hub): add environment-scoped MCP authentication (9fdebbef)
 - feat(hub): allow system admins to manage project owners (5921e76f)
@@ -305,6 +307,11 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- chore(release): sync plugin metadata for 3.16.1 (852532c6)
+- docs(release): prepare 3.16.1 pilot (f3f37446)
+- test(hub): stabilize mobile decision bar check (01cdabf4)
+- docs(release): mark 3.16.0 published (b24ed3f2)
+- chore(release): record 3.16.0 publication (43b4be4e)
 - chore(release): align 3.16.0 generated metadata (4367db65)
 - chore(release): prepare 3.16.0 metadata (ff6b44fa)
 - chore(release): sync 3.15.0 metadata (d0b54c59)

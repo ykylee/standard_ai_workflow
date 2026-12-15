@@ -2,13 +2,14 @@
 type: topic
 status: active
 last_ingested_from: docs/architecture/ADR-006-memory-index-retrospective.md
+created: 2026-08-10
+updated: 2026-12-15
 related_pages:
   - topics/phase-13-definition-north-star
   - docs/architecture/ADR-006-memory-index-retrospective.md
   - docs/architecture/ADR-005-memora-inspired-memory-index.md
   - workflow-source/core/phase_13_followup.md
-created: 2026-08-10
-updated: 2026-08-10
+  - ai-workflow/memory/active/memory_index/entries/MEM-2026-08-10-001.json
 ---
 
 # Memory Index 30일 회고 — 검색은 정교했고 사용은 균질했다 (2026-08-10)

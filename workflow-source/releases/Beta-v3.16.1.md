@@ -13,7 +13,7 @@
 
 ## 검증
 
-_깨끗한 트리에서 branch-context 전체 게이트를 실행한 뒤 결과를 기록한다._
+누적 smoke **366/366 PASS**
 
 ## Commit
 
@@ -22,6 +22,8 @@ _깨끗한 트리에서 branch-context 전체 게이트를 실행한 뒤 결과�
 | `b690bf08` | feat(hub): manage environments and issue pairing codes |
 | `a7b5d7d5` | feat(hub): manage reported harness history |
 | `01cdabf4` | test(hub): stabilize mobile decision bar check |
+| `b24ed3f2` | docs(release): mark 3.16.0 published |
+| `43b4be4e` | chore(release): record 3.16.0 publication |
 
 ## Bidirectional link audit
 

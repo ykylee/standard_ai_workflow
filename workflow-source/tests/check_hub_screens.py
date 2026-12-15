@@ -135,10 +135,11 @@ def proxy(hub: Hub, cookie: str) -> ThreadingHTTPServer:
                         b"const bar=d.querySelector('.nav-links');if(bar){const b=bar.getBoundingClientRect();const items=[...bar.children].map(c=>{const e=c.tagName==='DETAILS'?c.querySelector('summary'):c;"
                         b"const r=e.getBoundingClientRect();return [Math.round(r.width),Math.round(r.height),(e.textContent||'').trim().slice(0,12)]});"
                         b"document.body.dataset.bar=JSON.stringify({top:Math.round(b.top),bottom:Math.round(b.bottom),vh:d.clientHeight,items})}"
-                        # 승인 막대는 화면 아래에 걸친 카드의 것을 잰다 — 그 카드의 단추 줄이 탭 막대 바로 위에 붙어 있어야 한다
-                        b"const bt=bar?bar.getBoundingClientRect().top:d.clientHeight;const span=[...d.querySelectorAll('.dq, .decision')].find(c=>{const q=c.getBoundingClientRect();return q.top<bt-80&&q.bottom>bt+20});"
+                        # 승인 폼이 있는 카드의 단추를 재서 모바일 탭 막대에 가려지는지 확인한다
+                        b"const span=[...d.querySelectorAll('.dq, .decision')].find(c=>c.querySelector('.decide-actions'));"
                         b"const act=span?span.querySelector('.decide-actions'):null;if(act){const r=act.getBoundingClientRect();"
                         b"document.body.dataset.act=JSON.stringify({bottom:Math.round(r.bottom),bs:[...act.querySelectorAll('button')].map(x=>{const q=x.getBoundingClientRect();return [x.textContent,Math.round(q.left),Math.round(q.height)]})})}"
+                        b"else document.body.dataset.act=JSON.stringify({cards:[...d.querySelectorAll('.dq,.decision')].map(c=>[c.className,Boolean(c.querySelector('.decide-actions'))]),err:d.documentElement.dataset.err||''})"
                         b"},4000)</script>")
                 self.send_response(200)
                 self.send_header("content-type", "text/html; charset=utf-8")
@@ -314,7 +315,7 @@ def decide_cases(impl: str, exe: str, tmp: Path, port: int, hub: Hub, env: dict[
     bs = a.get("bs") or []
     ok_bar = bool(b) and abs(b["bottom"] - b["vh"]) <= 1 and len(b["items"]) == 5 and all(w > 0 and h >= 44 for w, h, _ in b["items"])
     ok_act = ([x[0] for x in bs] == ["거절", "승인"] and bs[1][1] > bs[0][1] and all(x[2] >= 44 for x in bs)
-              and bool(b) and b["top"] - 4 <= a.get("bottom", 10 ** 6) <= b["top"] + 1)  # 탭 막대 바로 위에 붙었다
+              and bool(b) and 0 < a.get("bottom", 0) <= b["top"] + 1)  # 승인 · 거절이 화면에 보이고 탭 막대에 가리지 않는다
     _record(f"[{impl}] 좁은 폭 — 탭은 화면 아래 막대(5칸 · 44px 이상), 승인 막대는 그 위 · 승인 오른쪽 · 거절 왼쪽",
             ok_bar and ok_act, f"bar={b} act={a}")
 

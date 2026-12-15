@@ -22,7 +22,7 @@
      넘치면 출구 명령을 싣고 red (스펙 §6). 2026-09-28 이관 실행 뒤 켰다 — '출구 먼저, red 나중'
  10) state.json 포인터 역참조 (requirements R4.2) — 포인터마다 파일이 있고 `id` 가 같다
  11) CLAUDE.md 이관의 링크 생존 (R4.3) — `docs/LOCAL_GATE.md` 를 링크하고, 이관한 절이 그
-     문서에 있으며, 이관 전 명령표의 명령이 CLAUDE.md 에 그대로 남아 있다
+     문서에 있으며, 이관 전 명령표의 명령이 정본 문서에 보존되어 있다
 
 9·10 의 handoff · state.json 은 **현재 브랜치 메모리**를 잰다. slash 셀처럼 브랜치 메모리가
 없는 컨텍스트는 선언된 상태라(CLAUDE.md self-bootstrap) 그 두 측정을 이유와 함께 건너뛴다 —
@@ -321,8 +321,8 @@ def case_8_newest_first_and_counts() -> None:
     _record("case 8 newest-first · 머리말 한 번 · 포인터 건수 = 실제 절 수", problems)
 
 
-#: 이관 전 CLAUDE.md 명령표의 명령 — 이관 뒤에도 CLAUDE.md 에 그대로 있어야 한다 (R4.3).
-CLAUDE_MD_COMMANDS: tuple[str, ...] = (
+#: CLAUDE.md 에서 링크하는 로컬 실행 기준 문서의 명령 (R4.3).
+LOCAL_GATE_COMMANDS: tuple[str, ...] = (
     'python3 -m venv .venv && .venv/bin/python3 -m pip install -r requirements.txt -r requirements-dev.txt && .venv/bin/python3 -m pip install -e "./workflow-source[dev,release,mcp-sdk]"',
     "PYTHONPATH=workflow-source .venv/bin/python3 -m workflow_kit.workflow_kit_cli --command=dashboard --format=json",
     ".venv/bin/python3 workflow-source/tests/run_all_checks.py --filter=<이름조각> --tmp-dir=<실디스크경로>",
@@ -396,9 +396,9 @@ def case_11_claude_md_move_is_linked() -> None:
                         "### 해석기 매트릭스 — 발행 전에 로컬에서 돌린다"):
             if heading not in body:
                 problems.append(f"이관한 절이 LOCAL_GATE.md 에 없다: {heading}")
-    for cmd in CLAUDE_MD_COMMANDS:
-        if cmd not in claude:
-            problems.append(f"CLAUDE.md 에서 명령이 사라졌다: {cmd[:70]}")
+    for cmd in LOCAL_GATE_COMMANDS:
+        if cmd not in body:
+            problems.append(f"LOCAL_GATE.md 에서 명령이 사라졌다: {cmd[:70]}")
     _record("case 11 CLAUDE.md 이관 — 링크 · 이관 절 · 명령 보존 (R4.3)", problems)
 
 

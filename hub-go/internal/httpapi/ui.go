@@ -204,6 +204,14 @@ func (s *Server) handleUIAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSONResponse(w, http.StatusOK, result)
 	default:
+		if rest, ok := strings.CutPrefix(r.URL.Path, "/api/environments/"); ok && strings.HasSuffix(rest, "/update") && strings.Count(rest, "/") == 1 {
+			s.handleEnvironmentUpdateUIAPI(w, r, principal, strings.TrimSuffix(rest, "/update"), now)
+			return
+		}
+		if rest, ok := strings.CutPrefix(r.URL.Path, "/api/environments/"); ok && strings.HasSuffix(rest, "/delete") && strings.Count(rest, "/") == 1 {
+			s.handleEnvironmentDeleteUIAPI(w, r, principal, strings.TrimSuffix(rest, "/delete"), now)
+			return
+		}
 		if rest, ok := strings.CutPrefix(r.URL.Path, "/api/environments/"); ok && strings.HasSuffix(rest, "/decision") && strings.Count(rest, "/") == 1 {
 			s.handleEnvironmentDecisionUIAPI(w, r, principal, strings.TrimSuffix(rest, "/decision"), now)
 			return
@@ -221,6 +229,67 @@ func (s *Server) handleUIAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 const adminOnlyMessage = "허브 관리자(admin 토큰 또는 관리자 계정)만 할 수 있다"
+
+func (s *Server) handleEnvironmentUpdateUIAPI(w http.ResponseWriter, r *http.Request, principal *store.Principal, environmentID string, now time.Time) {
+	if principal.Kind != "admin" {
+		writeScreenError(w, store.Forbidden(adminOnlyMessage))
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeJSONResponse(w, http.StatusMethodNotAllowed, map[string]any{"error_code": "method_not_allowed", "message": "POST 만 지원해요", "detail": map[string]any{}})
+		return
+	}
+	body, err := readScreenJSON(r)
+	if err != nil {
+		writeScreenError(w, err)
+		return
+	}
+	name, nameOK := body["name"].(string)
+	host, hostOK := body["host_label"].(string)
+	client, clientOK := body["client_label"].(string)
+	versionRaw, versionOK := body["expected_version"].(json.Number)
+	version, parseErr := versionRaw.Int64()
+	if !nameOK || !hostOK || !clientOK || !versionOK || parseErr != nil || version < 1 {
+		writeScreenError(w, store.InvalidField("environment", "이름, 호스트, 클라이언트와 현재 버전이 필요해요"))
+		return
+	}
+	result, err := s.cfg.Store.UpdateEnvironmentAdminMetadata(store.Ctx{Now: now, Via: "ui", Principal: principal},
+		environmentID, name, host, client, int(version))
+	if err != nil {
+		writeScreenError(w, err)
+		return
+	}
+	writeJSONResponse(w, http.StatusOK, result)
+}
+
+func (s *Server) handleEnvironmentDeleteUIAPI(w http.ResponseWriter, r *http.Request, principal *store.Principal, environmentID string, now time.Time) {
+	if principal.Kind != "admin" {
+		writeScreenError(w, store.Forbidden(adminOnlyMessage))
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeJSONResponse(w, http.StatusMethodNotAllowed, map[string]any{"error_code": "method_not_allowed", "message": "POST 만 지원해요", "detail": map[string]any{}})
+		return
+	}
+	body, err := readScreenJSON(r)
+	if err != nil {
+		writeScreenError(w, err)
+		return
+	}
+	confirm, confirmOK := body["confirm"].(string)
+	versionRaw, versionOK := body["expected_version"].(json.Number)
+	version, parseErr := versionRaw.Int64()
+	if !confirmOK || confirm != environmentID || !versionOK || parseErr != nil || version < 1 {
+		writeScreenError(w, store.InvalidField("confirm", "환경 ID 확인과 현재 버전이 필요해요"))
+		return
+	}
+	result, err := s.cfg.Store.DeleteEnvironmentAdmin(store.Ctx{Now: now, Via: "ui", Principal: principal}, environmentID, int(version))
+	if err != nil {
+		writeScreenError(w, err)
+		return
+	}
+	writeJSONResponse(w, http.StatusOK, result)
+}
 
 func (s *Server) handleEnvironmentDecisionUIAPI(w http.ResponseWriter, r *http.Request, principal *store.Principal, environmentID string, now time.Time) {
 	if principal.Kind != "admin" {
@@ -389,6 +458,35 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 	}
 	viewer := &store.Principal{Kind: "viewer", ProjectID: pid, Callsign: principal.Callsign, CallsignKind: principal.CallsignKind, HumanApproved: principal.HumanApproved, Role: principal.Role, Name: principal.Name}
 	ctx := store.Ctx{Now: now, Via: "ui", Principal: viewer, PublicURL: s.cfg.PublicURL}
+	if len(parts) == 3 && parts[2] == "environment-pairing" && r.Method == http.MethodPost {
+		body, err := readScreenJSON(r)
+		if err != nil {
+			writeScreenError(w, err)
+			return
+		}
+		callsign, ok := body["callsign"].(string)
+		if !ok || callsign == "" {
+			writeScreenError(w, store.InvalidField("callsign", "콜사인이 필요해요"))
+			return
+		}
+		ttl := 900
+		if raw, present := body["ttl_s"]; present {
+			n, isNumber := raw.(json.Number)
+			value, parseErr := strconv.Atoi(n.String())
+			if !isNumber || parseErr != nil {
+				writeScreenError(w, store.InvalidField("ttl_s", "정수여야 해요"))
+				return
+			}
+			ttl = value
+		}
+		result, err := s.cfg.Store.CreateEnvironmentPairing(store.Ctx{Now: now, Via: "ui", Principal: principal}, callsign, ttl)
+		if err != nil {
+			writeScreenError(w, err)
+			return
+		}
+		writeJSONResponse(w, http.StatusOK, result)
+		return
+	}
 	if (len(parts) == 3 || len(parts) == 4) && parts[2] == "ideas" {
 		result, err := s.screenIdeas(r, parts, ctx, store.Ctx{Now: now, Via: "ui", Principal: principal})
 		if err != nil {

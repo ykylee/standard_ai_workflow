@@ -98,7 +98,7 @@ func (s *Store) EnvironmentAdminList(ctx Ctx) (map[string]any, error) {
 	}
 	rows, err := s.pool.Query(`SELECT e.id,e.name,e.host_label,e.client_label,e.created_at,
 		COALESCE(e.last_seen_at,''),COALESCE(e.revoked_at,''),e.approval_status,
-		COALESCE(e.reviewed_at,''),COALESCE(e.reviewed_by,''),
+		COALESCE(e.reviewed_at,''),COALESCE(e.reviewed_by,''),e.version,
 		(SELECT COUNT(*) FROM hub_environment_credential c WHERE c.environment_id=e.id AND c.revoked_at IS NULL AND (c.expires_at IS NULL OR c.expires_at>?)),
 		(SELECT COUNT(*) FROM hub_environment_grant g WHERE g.environment_id=e.id AND g.revoked_at IS NULL)
 		FROM hub_environment e ORDER BY CASE e.approval_status WHEN 'pending' THEN 0 ELSE 1 END,e.created_at DESC,e.id`, db.FormatISO(ctx.Now))
@@ -109,21 +109,113 @@ func (s *Store) EnvironmentAdminList(ctx Ctx) (map[string]any, error) {
 	environments := []map[string]any{}
 	for rows.Next() {
 		var id, name, host, client, created, lastSeen, revoked, status, reviewedAt, reviewedBy string
-		var credentials, grants int
-		if err := rows.Scan(&id, &name, &host, &client, &created, &lastSeen, &revoked, &status, &reviewedAt, &reviewedBy, &credentials, &grants); err != nil {
+		var version, credentials, grants int
+		if err := rows.Scan(&id, &name, &host, &client, &created, &lastSeen, &revoked, &status, &reviewedAt, &reviewedBy, &version, &credentials, &grants); err != nil {
 			return nil, err
 		}
 		environments = append(environments, map[string]any{
 			"environment_id": id, "name": name, "host_label": host, "client_label": client,
 			"created_at": created, "last_seen_at": emptyStringNil(lastSeen), "revoked_at": emptyStringNil(revoked),
 			"approval_status": status, "reviewed_at": emptyStringNil(reviewedAt), "reviewed_by": emptyStringNil(reviewedBy),
-			"active_credentials": credentials, "active_grants": grants,
+			"active_credentials": credentials, "active_grants": grants, "version": version,
 		})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	return map[string]any{"environments": environments}, nil
+}
+
+// UpdateEnvironmentAdminMetadata edits the descriptive fields without exposing credentials.
+func (s *Store) UpdateEnvironmentAdminMetadata(ctx Ctx, environmentID, name, hostLabel, clientLabel string, expectedVersion int) (map[string]any, error) {
+	if ctx.Principal == nil || ctx.Principal.Kind != "admin" {
+		return nil, Forbidden("허브 관리자만 개발 환경을 수정할 수 있어요")
+	}
+	name, hostLabel, clientLabel = strings.TrimSpace(name), strings.TrimSpace(hostLabel), strings.TrimSpace(clientLabel)
+	if name == "" || len([]rune(name)) > 100 {
+		return nil, InvalidField("name", "1~100자")
+	}
+	if len([]rune(hostLabel)) > 100 || len([]rune(clientLabel)) > 100 {
+		return nil, InvalidField("label", "각각 100자 이하")
+	}
+	result, err := s.withWriteTx(func(tx *sql.Tx) (map[string]any, error) {
+		var oldName, oldHost, oldClient string
+		var version int
+		if err := tx.QueryRow("SELECT name,host_label,client_label,version FROM hub_environment WHERE id=?", environmentID).Scan(&oldName, &oldHost, &oldClient, &version); errors.Is(err, sql.ErrNoRows) {
+			return nil, NotFound("개발 환경이 없어요: " + environmentID)
+		} else if err != nil {
+			return nil, err
+		}
+		if version != expectedVersion {
+			return nil, &HubError{Status: 409, Code: "environment_version_conflict", Message: "개발 환경 정보가 바뀌었어요 — 최신 목록을 확인해 주세요"}
+		}
+		res, err := tx.Exec("UPDATE hub_environment SET name=?,host_label=?,client_label=?,version=version+1 WHERE id=? AND version=?",
+			name, hostLabel, clientLabel, environmentID, expectedVersion)
+		if err != nil {
+			return nil, err
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return nil, err
+		} else if n != 1 {
+			return nil, &HubError{Status: 409, Code: "environment_version_conflict", Message: "개발 환경 정보가 바뀌었어요 — 최신 목록을 확인해 주세요"}
+		}
+		before := map[string]any{"name": oldName, "host_label": oldHost, "client_label": oldClient}
+		after := map[string]any{"name": name, "host_label": hostLabel, "client_label": clientLabel}
+		actorName := ctx.Principal.Name
+		if actorName == "" {
+			actorName = "hub-admin"
+		}
+		actor := "admin:" + actorName
+		if err := s.RecordEvent(tx, ctx, nil, "environment", environmentID, "update", before, after, &actor); err != nil {
+			return nil, err
+		}
+		return map[string]any{"environment_id": environmentID, "name": name, "host_label": hostLabel,
+			"client_label": clientLabel, "version": expectedVersion + 1}, nil
+	})
+	return result, err
+}
+
+// DeleteEnvironmentAdmin archives the environment and revokes all credentials and project grants.
+func (s *Store) DeleteEnvironmentAdmin(ctx Ctx, environmentID string, expectedVersion int) (map[string]any, error) {
+	if ctx.Principal == nil || ctx.Principal.Kind != "admin" {
+		return nil, Forbidden("허브 관리자만 개발 환경을 삭제할 수 있어요")
+	}
+	result, err := s.withWriteTx(func(tx *sql.Tx) (map[string]any, error) {
+		var version int
+		var revoked sql.NullString
+		if err := tx.QueryRow("SELECT version,revoked_at FROM hub_environment WHERE id=?", environmentID).Scan(&version, &revoked); errors.Is(err, sql.ErrNoRows) {
+			return nil, NotFound("개발 환경이 없어요: " + environmentID)
+		} else if err != nil {
+			return nil, err
+		}
+		if version != expectedVersion {
+			return nil, &HubError{Status: 409, Code: "environment_version_conflict", Message: "개발 환경 정보가 바뀌었어요 — 최신 목록을 확인해 주세요"}
+		}
+		if revoked.Valid {
+			return nil, &HubError{Status: 409, Code: "environment_already_deleted", Message: "이미 삭제된 개발 환경이에요"}
+		}
+		at := db.FormatISO(ctx.Now)
+		if _, err := tx.Exec("UPDATE hub_environment SET revoked_at=?,version=version+1 WHERE id=? AND version=?", at, environmentID, expectedVersion); err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec("UPDATE hub_environment_credential SET revoked_at=? WHERE environment_id=? AND revoked_at IS NULL", at, environmentID); err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec("UPDATE hub_environment_grant SET revoked_at=?,version=version+1 WHERE environment_id=? AND revoked_at IS NULL", at, environmentID); err != nil {
+			return nil, err
+		}
+		actorName := ctx.Principal.Name
+		if actorName == "" {
+			actorName = "hub-admin"
+		}
+		actor := "admin:" + actorName
+		if err := s.RecordEvent(tx, ctx, nil, "environment", environmentID, "delete", map[string]any{"version": version},
+			map[string]any{"version": expectedVersion + 1, "revoked_at": at}, &actor); err != nil {
+			return nil, err
+		}
+		return map[string]any{"environment_id": environmentID, "deleted": true, "revoked_at": at, "version": expectedVersion + 1}, nil
+	})
+	return result, err
 }
 
 func emptyStringNil(value string) any {

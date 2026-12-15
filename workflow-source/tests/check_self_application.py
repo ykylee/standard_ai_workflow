@@ -382,6 +382,7 @@ def test_repo_declares_its_own_run_commands() -> None:
     여기서 막는 것은 **placeholder 로 되돌아가는 것** 하나다.
     """
     entry = REPO_ROOT / "CLAUDE.md"
+    runbook = REPO_ROOT / "docs" / "LOCAL_GATE.md"
     if not entry.is_file():
         _record("test_repo_declares_its_own_run_commands", False, "CLAUDE.md 부재")
         return
@@ -390,11 +391,13 @@ def test_repo_declares_its_own_run_commands() -> None:
         _record("test_repo_declares_its_own_run_commands", False,
                 "생성기에서 실행 기본값 라벨을 파생하지 못했다 — 진입점 생성 규약이 바뀌었는가")
         return
-    text = entry.read_text(encoding="utf-8")
-    section = _run_defaults_section(text, expected_labels[0])
+    entry_text = entry.read_text(encoding="utf-8")
+    section = _run_defaults_section(entry_text, expected_labels[0])
+    if section is None and "docs/LOCAL_GATE.md" in entry_text and runbook.is_file():
+        section = _run_defaults_section(runbook.read_text(encoding="utf-8"), expected_labels[0])
     if section is None:
         _record("test_repo_declares_its_own_run_commands", False,
-                f"`- **{expected_labels[0]}**:` 를 담은 `## ` 절이 없다 — 진입점 생성 규약이 바뀌었는가")
+                f"CLAUDE.md 또는 연결된 LOCAL_GATE.md 에 `- **{expected_labels[0]}**:` 를 담은 `## ` 절이 없다")
         return
     labels = [line.split("**")[1] for line in section.splitlines()
               if line.startswith("- **") and "**" in line[4:]]

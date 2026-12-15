@@ -196,12 +196,66 @@ class Store:
         with self.read() as conn:
             environments = [dict(row) for row in conn.execute(
                 "SELECT e.id AS environment_id,e.name,e.host_label,e.client_label,e.created_at,e.last_seen_at,e.revoked_at,"
-                "e.approval_status,e.reviewed_at,e.reviewed_by,"
+                "e.approval_status,e.reviewed_at,e.reviewed_by,e.version,"
                 "(SELECT COUNT(*) FROM hub_environment_credential c WHERE c.environment_id=e.id AND c.revoked_at IS NULL AND (c.expires_at IS NULL OR c.expires_at>?)) AS active_credentials,"
                 "(SELECT COUNT(*) FROM hub_environment_grant g WHERE g.environment_id=e.id AND g.revoked_at IS NULL) AS active_grants "
                 "FROM hub_environment e ORDER BY CASE e.approval_status WHEN 'pending' THEN 0 ELSE 1 END,e.created_at DESC,e.id", (_iso(ctx.now),)
             )]
         return {"environments": environments}
+
+    def environment_admin_update(self, ctx: Ctx, environment_id: str, name: str, host_label: str,
+                                  client_label: str, expected_version: int) -> dict[str, Any]:
+        if ctx.principal is None or ctx.principal.kind != "admin":
+            raise forbidden("허브 관리자만 개발 환경을 수정할 수 있어요")
+        name, host_label, client_label = name.strip(), host_label.strip(), client_label.strip()
+        if not 1 <= len(name) <= 100:
+            raise invalid_field("name", "1~100자")
+        if len(host_label) > 100 or len(client_label) > 100:
+            raise invalid_field("label", "각각 100자 이하")
+        with self.write() as conn:
+            row = conn.execute("SELECT name,host_label,client_label,version FROM hub_environment WHERE id=?",
+                               (environment_id,)).fetchone()
+            if row is None:
+                raise not_found(f"개발 환경이 없어요: {environment_id}")
+            if row["version"] != expected_version:
+                raise HubError(409, "environment_version_conflict", "개발 환경 정보가 바뀌었어요 — 최신 목록을 확인해 주세요")
+            updated = conn.execute(
+                "UPDATE hub_environment SET name=?,host_label=?,client_label=?,version=version+1 WHERE id=? AND version=?",
+                (name, host_label, client_label, environment_id, expected_version))
+            if updated.rowcount != 1:
+                raise HubError(409, "environment_version_conflict", "개발 환경 정보가 바뀌었어요 — 최신 목록을 확인해 주세요")
+            self._event(conn, ctx, None, "environment", environment_id, "update",
+                        {"name": row["name"], "host_label": row["host_label"], "client_label": row["client_label"]},
+                        {"name": name, "host_label": host_label, "client_label": client_label},
+                        f"admin:{ctx.principal.name or 'hub-admin'}")
+        return {"environment_id": environment_id, "name": name, "host_label": host_label,
+                "client_label": client_label, "version": expected_version + 1}
+
+    def environment_admin_delete(self, ctx: Ctx, environment_id: str, expected_version: int) -> dict[str, Any]:
+        if ctx.principal is None or ctx.principal.kind != "admin":
+            raise forbidden("허브 관리자만 개발 환경을 삭제할 수 있어요")
+        with self.write() as conn:
+            row = conn.execute("SELECT version,revoked_at FROM hub_environment WHERE id=?", (environment_id,)).fetchone()
+            if row is None:
+                raise not_found(f"개발 환경이 없어요: {environment_id}")
+            if row["version"] != expected_version:
+                raise HubError(409, "environment_version_conflict", "개발 환경 정보가 바뀌었어요 — 최신 목록을 확인해 주세요")
+            if row["revoked_at"] is not None:
+                raise HubError(409, "environment_already_deleted", "이미 삭제된 개발 환경이에요")
+            at = _iso(ctx.now)
+            updated = conn.execute("UPDATE hub_environment SET revoked_at=?,version=version+1 WHERE id=? AND version=?",
+                                   (at, environment_id, expected_version))
+            if updated.rowcount != 1:
+                raise HubError(409, "environment_version_conflict", "개발 환경 정보가 바뀌었어요 — 최신 목록을 확인해 주세요")
+            conn.execute("UPDATE hub_environment_credential SET revoked_at=? WHERE environment_id=? AND revoked_at IS NULL",
+                         (at, environment_id))
+            conn.execute("UPDATE hub_environment_grant SET revoked_at=?,version=version+1 WHERE environment_id=? AND revoked_at IS NULL",
+                         (at, environment_id))
+            self._event(conn, ctx, None, "environment", environment_id, "delete",
+                        {"version": expected_version}, {"version": expected_version + 1, "revoked_at": at},
+                        f"admin:{ctx.principal.name or 'hub-admin'}")
+        return {"environment_id": environment_id, "deleted": True, "revoked_at": at,
+                "version": expected_version + 1}
 
     def environment_approval_decide(self, ctx: Ctx, environment_id: str, decision: str) -> dict[str, Any]:
         if ctx.principal is None or ctx.principal.kind != "admin":

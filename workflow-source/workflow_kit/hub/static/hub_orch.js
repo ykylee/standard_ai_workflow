@@ -128,7 +128,7 @@ function adminNav(active) {
     el("a", { class: active === "environments" ? "on" : "", href: "#/environments", "aria-current": active === "environments" ? "page" : null }, "개발 환경"));
 }
 
-export async function viewEnvironments() {
+export async function viewEnvironments(editingId = "") {
   setCrumbs([{ text: "프로젝트", href: "#/" }, { text: "개발 환경 관리" }]);
   const token = storedAdminToken();
   const session = await api("session", { token });
@@ -149,6 +149,7 @@ export async function viewEnvironments() {
   const cards = environments.map((environment) => {
     const status = environment.approval_status;
     const resultNode = el("div");
+    const active = !environment.revoked_at;
     const decide = async (decision) => {
       const response = await api(`environments/${encodeURIComponent(environment.environment_id)}/decision`, {
         method: "POST", token, body: { decision },
@@ -157,10 +158,38 @@ export async function viewEnvironments() {
       appState.dirty = false;
       route();
     };
+    const update = async (ev) => {
+      ev.preventDefault();
+      const response = await api(`environments/${encodeURIComponent(environment.environment_id)}/update`, {
+        method: "POST", token, body: { name: nameInput.value.trim(), host_label: hostInput.value.trim(),
+          client_label: clientInput.value.trim(), expected_version: environment.version },
+      });
+      if (response.status !== 200) { resultNode.replaceChildren(alertBox("bad", errorText(response))); return; }
+      appState.dirty = false;
+      await viewEnvironments();
+    };
+    const remove = async () => {
+      if (!window.confirm(`${environment.name} 환경을 삭제할까요? 삭제하면 이 환경의 토큰과 모든 프로젝트 연결이 즉시 폐기되고, 감사 이력을 위해 기록은 보관돼요.`)) return;
+      const response = await api(`environments/${encodeURIComponent(environment.environment_id)}/delete`, {
+        method: "POST", token, body: { confirm: environment.environment_id, expected_version: environment.version },
+      });
+      if (response.status !== 200) { resultNode.replaceChildren(alertBox("bad", errorText(response))); return; }
+      appState.dirty = false;
+      await viewEnvironments();
+    };
+    const editing = active && editingId === environment.environment_id;
+    const nameInput = el("input", { value: environment.name, maxlength: "100", required: true, "aria-label": "환경 이름" });
+    const hostInput = el("input", { value: environment.host_label || "", maxlength: "100", "aria-label": "호스트" });
+    const clientInput = el("input", { value: environment.client_label || "", maxlength: "100", "aria-label": "클라이언트" });
     return el("article", { class: "card" },
       el("div", { class: "row" }, el("h2", {}, environment.name), chip(status)),
       el("p", { class: "muted mono" }, environment.environment_id),
-      el("dl", {},
+      editing ? el("form", { class: "decide-form", onsubmit: update },
+        el("label", { class: "field" }, "환경 이름", nameInput), el("label", { class: "field" }, "호스트", hostInput),
+        el("label", { class: "field" }, "클라이언트", clientInput),
+        el("div", { class: "row" }, el("button", { type: "submit" }, "변경 저장"),
+          el("button", { type: "button", class: "secondary", onclick: () => viewEnvironments() }, "취소")))
+        : el("dl", {},
         el("dt", {}, "호스트"), el("dd", {}, environment.host_label || "—"),
         el("dt", {}, "클라이언트"), el("dd", {}, environment.client_label || "—"),
         el("dt", {}, "등록"), el("dd", {}, when(environment.created_at)),
@@ -170,13 +199,15 @@ export async function viewEnvironments() {
         environment.reviewed_at ? el("dt", {}, "검토 기록") : null,
         environment.reviewed_at ? el("dd", {}, `${environment.reviewed_by || "관리자"} · ${when(environment.reviewed_at)}`) : null),
       environment.revoked_at ? alertBox("warn", `폐기됨 · ${environment.revoked_at}`) : null,
-      status === "pending" ? el("div", { class: "row" },
-        el("button", { onclick: () => decide("approve") }, "개발 환경 승인")) : null,
+      !editing && active ? el("div", { class: "row" },
+        status === "pending" ? el("button", { onclick: () => decide("approve") }, "개발 환경 승인") : null,
+        el("button", { type: "button", class: "secondary", onclick: () => viewEnvironments(environment.environment_id) }, "수정"),
+        el("button", { type: "button", class: "danger", onclick: remove }, "삭제")) : null,
       resultNode);
   });
   render(el("section", { class: "card" }, el("h1", {}, "허브 관리자"), adminNav("environments"),
     el("h2", {}, "개발 환경 관리"),
-    el("p", { class: "muted" }, "새 환경은 승인 전까지 MCP 인증과 프로젝트 연결이 제한돼요. 검토 후 승인하면 등록 때 발급된 환경 credential을 사용할 수 있어요.")),
+    el("p", { class: "muted" }, "새 환경은 승인 전까지 MCP 인증과 프로젝트 연결이 제한돼요. 검토 후 승인하면 등록 때 발급된 환경 credential을 사용할 수 있어요. 삭제하면 토큰과 연결을 폐기하고 감사 이력은 보관해요.")),
     cards.length ? cards : el("section", { class: "card" }, el("p", { class: "muted" }, "등록된 개발 환경이 없어요.")));
 }
 
@@ -543,16 +574,40 @@ function callsignSection(pid, principal, cr) {
   if (cr.status !== 200) return el("section", { class: "card" }, el("h2", {}, "콜사인"), alertBox("bad", errorText(cr)));
   const base = `#/p/${encodeURIComponent(pid)}`;
   const { callsigns, guide_current: current } = cr.data;
-  const rows = callsigns.map((c) => el("tr", { class: c.archived ? "archived" : "" },
+  const rows = callsigns.map((c) => {
+    const pairingOutput = el("div", { class: "pairing-output" });
+    const issuePairing = async () => {
+      const response = await api(`projects/${encodeURIComponent(pid)}/environment-pairing`, {
+        method: "POST", token: storedToken(pid), body: { callsign: c.id, ttl_s: 900 },
+      });
+      if (response.status !== 200) { pairingOutput.replaceChildren(alertBox("bad", errorText(response))); return; }
+      const code = response.data.code;
+      const copy = async () => {
+        try {
+          await navigator.clipboard.writeText(code);
+          pairingOutput.replaceChildren(alertBox("info", "페어링 코드를 복사했어요."));
+        } catch {
+          pairingOutput.replaceChildren(alertBox("warn", "자동 복사할 수 없어요. 아래 코드를 직접 복사해 주세요: ", el("code", { class: "exact" }, code)));
+        }
+      };
+      pairingOutput.replaceChildren(alertBox("info", "15분 안에 사용할 일회용 페어링 코드: ",
+        el("code", { class: "exact" }, code), " ", el("button", { type: "button", class: "secondary", onclick: copy }, "코드 복사"),
+        el("p", { class: "muted" }, "대상 환경에서 workflow-hub-environment pair --hub-id <허브 ID> 를 실행해 연결하세요. 코드는 다시 조회할 수 없어요.")));
+    };
+    return el("tr", { class: c.archived ? "archived" : "" },
     el("td", { class: "t-title nowrap" }, el("a", { href: `${base}/c/${encodeURIComponent(c.id)}` }, c.id), c.archived ? " " : null, c.archived ? chip("보관", "planned") : null,
       el("span", { class: "t-cat" }, kindText(c), ` · ${ROLE_LABEL[c.role] || c.role}`),
-      c.kind === "human" && !c.human_approved && !c.archived && canApprove(principal) ? approveButton(pid, c) : null),
+      c.kind === "human" && !c.human_approved && !c.archived && canApprove(principal) ? approveButton(pid, c) : null,
+      principal?.can_manage && !c.archived ? el("div", { class: "row" },
+        el("button", { type: "button", class: "secondary", onclick: issuePairing }, "환경 연결 코드"), pairingOutput) : null),
     el("td", { class: "t-status" }, guideChip(c, current)),
     el("td", { class: "t-more" }, nowDoing(c, base)),
     el("td", { class: "t-more nowrap", "data-label": "마지막 활동" }, when(c.last_seen_at) || "활동 없음"),
-    el("td", { class: "t-more mono", "data-label": "클라이언트" }, c.client_version_seen || "—")));
+    el("td", { class: "t-more mono", "data-label": "클라이언트" }, c.client_version_seen || "—"));
+  });
   return el("section", { class: "card" }, el("h2", {}, "콜사인 — 지금 누가 무엇을"),
-    el("p", { class: "muted" }, "허브 지침 판 ", el("span", { class: "mono" }, current)),
+    el("p", { class: "muted" }, "허브 지침 판 ", el("span", { class: "mono" }, current),
+      principal?.can_manage ? " · 활성 콜사인에 15분짜리 환경 연결 코드를 발급할 수 있어요." : null),
     el("div", { class: "table-wrap" }, el("table", { class: "stack callsigns" }, el("thead", {}, el("tr", {}, ["콜사인", "지침", "지금 하는 일", "마지막 활동", "클라이언트"].map((h) => el("th", { scope: "col" }, h)))),
       el("tbody", {}, rows))));
 }

@@ -301,6 +301,36 @@ def build_routes(store: Store, *, clock: Callable[[], datetime], web_token_name:
         return store.environment_approval_decide(Ctx(now=now, via="ui", principal=p),
                                                  request.path_params["environment_id"], b.get("decision", ""))
 
+    def post_environment_update(request: Request, p: Principal, now: datetime, b: dict[str, Any]) -> dict[str, Any]:
+        _admin_only(p)
+        version = b.get("expected_version")
+        if not isinstance(version, int) or isinstance(version, bool) or version < 1:
+            raise invalid_field("expected_version", "1 이상의 정수여야 해요")
+        name, host, client = b.get("name"), b.get("host_label"), b.get("client_label")
+        if not isinstance(name, str) or not isinstance(host, str) or not isinstance(client, str):
+            raise invalid_field("environment", "이름, 호스트, 클라이언트가 필요해요")
+        return store.environment_admin_update(Ctx(now=now, via="ui", principal=p),
+                                              request.path_params["environment_id"], name, host, client, version)
+
+    def post_environment_delete(request: Request, p: Principal, now: datetime, b: dict[str, Any]) -> dict[str, Any]:
+        _admin_only(p)
+        environment_id = request.path_params["environment_id"]
+        version = b.get("expected_version")
+        if b.get("confirm") != environment_id or not isinstance(version, int) or isinstance(version, bool) or version < 1:
+            raise invalid_field("confirm", "환경 ID 확인과 현재 버전이 필요해요")
+        return store.environment_admin_delete(Ctx(now=now, via="ui", principal=p), environment_id, version)
+
+    def post_project_environment_pairing(request: Request, p: Principal, now: datetime, b: dict[str, Any]) -> dict[str, Any]:
+        pid = request.path_params["pid"]
+        if p.kind != "callsign" or p.project_id != pid:
+            raise forbidden("해당 프로젝트 owner 콜사인으로 연결해야 해요")
+        callsign, ttl_s = b.get("callsign"), b.get("ttl_s", 900)
+        if not isinstance(callsign, str) or not callsign:
+            raise invalid_field("callsign", "콜사인이 필요해요")
+        if not isinstance(ttl_s, int) or isinstance(ttl_s, bool):
+            raise invalid_field("ttl_s", "정수여야 해요")
+        return store.environment_pairing_create(Ctx(now=now, via="ui", principal=p), callsign, ttl_s)
+
     def post_account_admin(request: Request, p: Principal, now: datetime, b: dict[str, Any]) -> dict[str, Any]:
         _admin_only(p)
         return accounts.set_admin(request.path_params["username"], b.get("admin"), now, _actor(p))
@@ -826,6 +856,8 @@ def build_routes(store: Store, *, clock: Callable[[], datetime], web_token_name:
         Route("/api/accounts/{username}/admin", api(post_account_admin, body=True), methods=["POST"]),
         Route("/api/environments", api(get_environments), methods=["GET"]),
         Route("/api/environments/{environment_id}/decision", api(post_environment_decision, body=True), methods=["POST"]),
+        Route("/api/environments/{environment_id}/update", api(post_environment_update, body=True), methods=["POST"]),
+        Route("/api/environments/{environment_id}/delete", api(post_environment_delete, body=True), methods=["POST"]),
         Route("/api/harness-reports", api(get_harness_reports), methods=["GET"]),
         Route("/api/harness-reports/{rid}/decision", api(post_harness_decision, body=True), methods=["POST"]),
         Route("/api/harness-people", api(get_harness_people), methods=["GET"]),
@@ -845,6 +877,7 @@ def build_routes(store: Store, *, clock: Callable[[], datetime], web_token_name:
         Route("/api/projects/{pid}/dcr/{did}", api(get_dcr), methods=["GET"]),
         Route("/api/projects/{pid}/dcr/{did}/decision", api(post_dcr_decision, body=True), methods=["POST"]),
         Route("/api/projects/{pid}/callsigns", api(get_callsigns), methods=["GET"]),
+        Route("/api/projects/{pid}/environment-pairing", api(post_project_environment_pairing, body=True), methods=["POST"]),
         Route("/api/projects/{pid}/callsigns", api(post_callsign, body=True), methods=["POST"]),
         Route("/api/projects/{pid}/callsigns/{cs}", api(get_callsign), methods=["GET"]),
         Route("/api/projects/{pid}/callsigns/{cs}/approve", api(post_approve, body=True), methods=["POST"]),

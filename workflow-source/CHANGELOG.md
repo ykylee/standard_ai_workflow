@@ -307,6 +307,9 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- chore(release): refresh 3.16.2 generated contracts (ba959baa)
+- chore(release): prepare 3.16.2 (af7be9d5)
+- chore(release): record 3.16.1 publication (333bd8cd)
 - chore(release): sync generated metadata for 3.16.1 (f758513b)
 - chore(release): sync plugin metadata for 3.16.1 (852532c6)
 - docs(release): prepare 3.16.1 pilot (f3f37446)
@@ -999,6 +1002,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- fix(hub): show callsign pairing in orchestration (647644e9)
 - fix(hub): enable valid owner transfers (a473b5a2)
 - fix(hub): bind migration imports to action approvals (bb29a9d2)
 - fix(hub-ui): move focusedHash to appState in hub_core.js (12b54128)

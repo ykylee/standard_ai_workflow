@@ -33,3 +33,14 @@
 
 ---
 
+## Bidirectional link audit
+
+_자동 emit (Phase 13 AC4+, 2026-12-15T15:44:01Z)_
+
+- total wiki pages: **104**
+- total memory entries: **30**
+- symmetric links: **2**
+- asymmetric count: **0**
+- wiki pages with related memory: **2**
+- memory entries with mentioned wiki: **2**
+- is_symmetric: **True**

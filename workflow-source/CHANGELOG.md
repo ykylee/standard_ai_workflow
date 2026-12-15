@@ -4,7 +4,7 @@
 - 범위: git log 에서 추출한 release 별 Added / Changed / Fixed 항목.
 - 대상 독자: maintainer, 릴리스 매니저, 외부 consumer
 - 상태: stable (자동 생성물)
-- 최종 수정일: 2026-12-04
+- 최종 수정일: 2026-12-15
 - 관련 문서: [`./releases/`](./releases/) (release note), [`../docs/RELEASE.md`](../docs/RELEASE.md) (릴리스 절차)
 
 All notable changes to this project will be documented in this file.
@@ -12,10 +12,11 @@ All notable changes to this project will be documented in this file.
 본 파일은 `tools/release_pipeline.py changelog-gen` 으로 자동 생성됩니다 (v0.7.14+).
 수동 편집은 다음 생성 시 덮어써진다 — 형식/metadata 변경은 생성기를 고칠 것.
 
-## [Unreleased] - 2026-12-04
+## [Unreleased] - 2026-12-15
 
 ### Added
 
+- feat(hub): add environment-scoped MCP authentication (9fdebbef)
 - feat(hub): allow system admins to manage project owners (5921e76f)
 - feat(hub): shift task and orchestration state from session ID to callsign (205e46b6)
 - feat(mcp,hub): expose code_map, tests_for, glossary_lookup via MCP and prefer Hub/MCP over CLI (6cd164e4)
@@ -303,6 +304,9 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- chore(release): sync 3.14.1 metadata (6623445b)
+- chore(release): prepare 3.14.1 pilot (4ac3fa02)
+- chore(release): keep files generated for 3.14.0 (3d3b15e9)
 - docs(release): refresh 3.14.0 verification notes (cb1b67a9)
 - docs(release): refresh version sync stamps (373c3f9d)
 - docs(release): complete 3.14.0 notes (3992a8a6)
@@ -983,6 +987,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- fix(hub): enable valid owner transfers (a473b5a2)
 - fix(hub): bind migration imports to action approvals (bb29a9d2)
 - fix(hub-ui): move focusedHash to appState in hub_core.js (12b54128)
 - fix(glossary): return POSIX path for GLOSSARY.md in suggest_impacted_docs_payload (7179e4c4)

@@ -1,20 +1,20 @@
 # Quality Dashboard Snapshot
 
-- generated_at: `2026-12-04T02:28:35Z`
-- tool_version: `3.14.0`
+- generated_at: `2026-12-15T04:10:17Z`
+- tool_version: `3.15.0`
 - workspace_root: `/home/yklee/repos/standard_ai_workflow`
 
 ## Panel 1 — Drift Prevention Status
 
 - guard_status: `pass`
 - guard_cases: `7 / 7`
-- maturity_last_updated: `2026-12-04`
-- maturity_surface_changed_at: `2026-12-02`
+- maturity_last_updated: `2026-12-15`
+- maturity_surface_changed_at: `2026-12-04`
 - maturity_stale: `False` (source: `maturity_surface_commit`)
 - harness_supported_count: `10`
-- head_commit_date: `2026-12-04`
+- head_commit_date: `2026-12-15`
 - last_updated_delta_days: `0`
-- silent_failing_cycles_count: `0` (측정 cycle 79건)
+- silent_failing_cycles_count: `0` (측정 cycle 80건)
 
 ## Panel 2 — Maturity Distribution
 
@@ -75,24 +75,24 @@
 
 ## Panel 4 — Smoke Trend
 
-- cumulative_total: `365`
-- cumulative_pass: `365`
+- cumulative_total: `366`
+- cumulative_pass: `366`
 - cumulative_pass_rate: `1.0000`
-- smoke_files_count: `365`
+- smoke_files_count: `366`
 
 ### Recent release smoke counts
 
 | version | pass | total |
 |---|---|---|
+| Beta-v3.15.0 | 366 | 366 |
+| Beta-v3.14.1 | 365 | 365 |
 | Beta-v3.14.0 | 365 | 365 |
 | Beta-v3.13.3 | 365 | 365 |
 | Beta-v3.13.2 | 365 | 365 |
-| Beta-v3.13.1 | 365 | 365 |
-| Beta-v3.13.0 | 365 | 365 |
 
 ## Panel 5 — Recent Release Cycle
 
-- items_total: `40`
+- items_total: `28`
 - top_n: `10`
 - confidence: `fresh=10`
 

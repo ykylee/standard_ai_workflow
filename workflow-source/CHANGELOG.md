@@ -307,6 +307,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- chore(release): sync generated metadata for 3.16.1 (f758513b)
 - chore(release): sync plugin metadata for 3.16.1 (852532c6)
 - docs(release): prepare 3.16.1 pilot (f3f37446)
 - test(hub): stabilize mobile decision bar check (01cdabf4)

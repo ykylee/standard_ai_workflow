@@ -266,7 +266,7 @@ def test_this_repository_state_json_points_somewhere_real() -> None:
     fixture 만으로는 "호출자가 실제로 그 인자를 넘기는가" 를 재지 못한다. 여기서는
     **커밋된 산출물**을 본다 — 이 필드가 다시 `null` 로 굳으면 여기서 실패한다.
     """
-    candidates = sorted((REPO_ROOT / "ai-workflow" / "memory" / "active").glob("*/state.json"))
+    candidates = sorted((REPO_ROOT / "ai-workflow" / "memory" / "active").glob("**/state.json"))
     if not candidates:
         print("    (skip: branch-scoped state.json 없음)")
         return

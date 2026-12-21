@@ -280,7 +280,7 @@ def test_repository_task_files_have_no_out_of_vocabulary_status() -> None:
         return
     offenders: list[str] = []
     checked = 0
-    for task_file in active.glob("*/backlog/tasks/TASK-*.md"):
+    for task_file in active.glob("**/backlog/tasks/TASK-*.md"):
         try:
             text = task_file.read_text(encoding="utf-8")
         except OSError:

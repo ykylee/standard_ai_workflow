@@ -177,7 +177,7 @@ def test_repository_task_bodies_have_no_leaked_heading() -> None:
         return
     offenders: list[str] = []
     checked = 0
-    for task_file in active.glob("*/backlog/tasks/TASK-*.md"):
+    for task_file in active.glob("**/backlog/tasks/TASK-*.md"):
         try:
             text = task_file.read_text(encoding="utf-8")
         except OSError:

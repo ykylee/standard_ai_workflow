@@ -31,7 +31,11 @@ SOURCE_ROOT = REPO_ROOT / "workflow-source"
 if str(SOURCE_ROOT) not in sys.path:
     sys.path.insert(0, str(SOURCE_ROOT))
 
-from workflow_kit.common.state.roadmap import build_roadmap_state  # noqa: E402
+from workflow_kit.common.state.roadmap import (  # noqa: E402
+    build_roadmap_state,
+    collect_task_wbs_links,
+    resolve_task_goals,
+)
 
 FAILURES: list[str] = []
 
@@ -377,6 +381,127 @@ def test_current_milestone_skips_parallel_background() -> None:
     _record("current_milestone_skips_parallel_background", not bad, "; ".join(bad))
 
 
+SLASH_ROADMAP_INDEX = """# Roadmap — slash branch fixture
+
+## Milestones
+
+- **M-022** [implementation] 슬래시 브랜치 로드맵 링크 — status: in_progress
+  - path: [`./M-022-slash-branch.md`](./M-022-slash-branch.md)
+"""
+
+SLASH_ROADMAP_MILESTONE = """---
+id: M-022
+title: 슬래시 브랜치 로드맵 링크
+sdlc_phase: implementation
+status: in_progress
+order: 22
+parallel_allowed: []
+deliverables: []
+goals: [G1]
+---
+
+# M-022
+
+## WBS
+
+- **WBS-22.1** 슬래시 브랜치 task
+- **WBS-22.2** 한 단계 브랜치 task
+"""
+
+SLASH_PURPOSE = """## 1. Goals
+
+- **G1**: 슬래시 브랜치 목표
+"""
+
+
+def test_slash_branch_task_reaches_linked_task_ids_and_goals() -> None:
+    """슬래시 브랜치(2단계) task 가 로드맵 링크·linked_task_ids·goal 사슬에 닿는다.
+
+    TASK-2026-09-30-feat-auto-20260930-f3de0dba-003: 한 단계 glob 은
+    `active/feat/auto-20260930-f3de0dba/` 아래 task 를 조용히 놓쳐
+    `wbs:` 선언이 버려지고 leaf 파생 상태가 `planned` 에서 `done` 으로 가지 못했다.
+    같은 fixture 에서 한 단계(`main`) 브랜치 링크와 형제 공유 디렉터리 decoy 를 함께 잰다.
+    """
+    problems: list[str] = []
+    slash_id = "TASK-2026-09-30-feat-auto-20260930-f3de0dba-003"
+    main_id = "TASK-2026-09-30-main-001"
+    decoys = {
+        "roadmap": "TASK-2026-09-30-decoy-001",
+        "memory_index/entries": "TASK-2026-09-30-decoy-002",
+        "environments": "TASK-2026-09-30-decoy-003",
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        active = root / "ai-workflow" / "memory" / "active"
+        roadmap = active / "roadmap"
+        roadmap.mkdir(parents=True)
+        (active / "PURPOSE.md").write_text(SLASH_PURPOSE, encoding="utf-8")
+        (roadmap / "index.md").write_text(SLASH_ROADMAP_INDEX, encoding="utf-8")
+        (roadmap / "M-022-slash-branch.md").write_text(SLASH_ROADMAP_MILESTONE, encoding="utf-8")
+
+        slash_file = active / "feat" / "auto-20260930-f3de0dba" / "backlog" / "tasks" / f"{slash_id}.md"
+        slash_file.parent.mkdir(parents=True)
+        slash_file.write_text(
+            f"---\nid: {slash_id}\nstatus: planned\nwbs: M-022/WBS-22.1\n---\n\n# {slash_id}\n",
+            encoding="utf-8",
+        )
+        main_file = active / "main" / "backlog" / "tasks" / f"{main_id}.md"
+        main_file.parent.mkdir(parents=True)
+        main_file.write_text(
+            f"---\nid: {main_id}\nstatus: in_progress\nwbs: M-022/WBS-22.2\n---\n\n# {main_id}\n",
+            encoding="utf-8",
+        )
+        for rel, decoy_id in decoys.items():
+            sibling = active / rel
+            sibling.mkdir(parents=True, exist_ok=True)
+            (sibling / f"{decoy_id}.md").write_text(
+                f"---\nid: {decoy_id}\nstatus: done\nwbs: M-022/WBS-22.1\n---\n",
+                encoding="utf-8",
+            )
+
+        links = {link.task_id: link for link in collect_task_wbs_links(root)}
+        if slash_id not in links:
+            problems.append("슬래시 브랜치 task 가 collect_task_wbs_links 에서 누락됐다")
+        elif "/active/feat/auto-20260930-f3de0dba/" not in "/" + links[slash_id].source_path:
+            problems.append(f"슬래시 task source_path 가 branch namespace 가 아니다: {links[slash_id].source_path}")
+        if main_id not in links:
+            problems.append("한 단계 브랜치(main) task 가 collect_task_wbs_links 에서 누락됐다")
+        elif "/active/main/" not in "/" + links[main_id].source_path:
+            problems.append(f"main task source_path 가 어긋났다: {links[main_id].source_path}")
+        leaked = sorted(set(decoys.values()) & set(links))
+        if leaked:
+            problems.append(f"형제 디렉터리 decoy 가 링크로 오인됐다: {leaked}")
+
+        resolution = resolve_task_goals(root)
+        if resolution.goals_by_task.get(slash_id) != ["G1"]:
+            problems.append(f"슬래시 task goal 사슬 미해결: {resolution.goals_by_task.get(slash_id)!r}")
+        if resolution.goals_by_task.get(main_id) != ["G1"]:
+            problems.append(f"한 단계 브랜치 task goal 사슬 회귀: {resolution.goals_by_task.get(main_id)!r}")
+
+        def leaves(state):  # type: ignore[no-untyped-def]
+            m22 = next((m for m in state.milestones if m.id == "M-022"), None) if state else None
+            return {} if m22 is None else {node.id: node for node in m22.wbs}
+
+        before = leaves(build_roadmap_state(root))
+        leaf1 = before.get("WBS-22.1")
+        leaf2 = before.get("WBS-22.2")
+        if leaf1 is None or leaf1.linked_task_ids != [slash_id] or leaf1.derived_status.value != "planned":
+            problems.append(f"슬래시 task 초기 leaf 상태 어긋남: {leaf1!r}")
+        if leaf2 is None or leaf2.linked_task_ids != [main_id] or leaf2.derived_status.value != "in_progress":
+            problems.append(f"main task leaf 상태 회귀: {leaf2!r}")
+
+        slash_file.write_text(
+            f"---\nid: {slash_id}\nstatus: done\nwbs: M-022/WBS-22.1\n---\n\n# {slash_id}\n",
+            encoding="utf-8",
+        )
+        after = leaves(build_roadmap_state(root))
+        leaf1_done = after.get("WBS-22.1")
+        if leaf1_done is None or leaf1_done.linked_task_ids != [slash_id] or leaf1_done.derived_status.value != "done":
+            problems.append(f"슬래시 task done 이 파생에 닿지 않았다: {leaf1_done!r}")
+
+    _record("test_slash_branch_task_reaches_linked_task_ids_and_goals", not problems, "; ".join(problems))
+
+
 def main() -> int:
     cases = [
         test_current_milestone_skips_parallel_background,
@@ -389,6 +514,7 @@ def main() -> int:
         test_goal_declarations_must_reach_real_goals,
         test_goal_source_missing_is_named_as_such,
         test_source_paths_are_posix_on_any_host,
+        test_slash_branch_task_reaches_linked_task_ids_and_goals,
     ]
     for case in cases:
         case()

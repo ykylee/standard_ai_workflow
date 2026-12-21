@@ -308,6 +308,9 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- chore(release): refresh 3.16.4 generated contracts (f01f08b1)
+- chore(release): prepare 3.16.4 (8ab5043a)
+- docs(release): record v3.16.3 publication (07c29161)
 - chore(release): refresh 3.16.3 generated contracts (fc5b1f3d)
 - chore(release): prepare 3.16.3 (8b71d028)
 - docs(architecture): refresh ADR-009 stamp (ef48b94c)
@@ -1007,6 +1010,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- fix(hub): complete knowledge relations and DCR lifecycle (f2ea1245)
 - fix(hub): show callsign pairing in orchestration (647644e9)
 - fix(hub): enable valid owner transfers (a473b5a2)
 - fix(hub): bind migration imports to action approvals (bb29a9d2)

@@ -25,3 +25,15 @@
 
 - 이전 release note: `Beta-v3.16.3.md`
 - 관련 task: `TASK-2026-11-24-main-002`
+
+## Bidirectional link audit
+
+_자동 emit (Phase 13 AC4+, 2026-12-21T02:57:08Z)_
+
+- total wiki pages: **104**
+- total memory entries: **30**
+- symmetric links: **2**
+- asymmetric count: **0**
+- wiki pages with related memory: **2**
+- memory entries with mentioned wiki: **2**
+- is_symmetric: **True**

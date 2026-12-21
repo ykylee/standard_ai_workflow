@@ -312,6 +312,36 @@ func strArg(args map[string]any, key, def string) string {
 	return s
 }
 
+func strListArg(args map[string]any, key string) ([]string, error) {
+	raw, ok := args[key]
+	if !ok || raw == nil {
+		return nil, nil
+	}
+	var items []any
+	switch v := raw.(type) {
+	case []any:
+		items = v
+	case []string:
+		for _, text := range v {
+			if strings.TrimSpace(text) == "" {
+				return nil, store.InvalidField(key, "문자열 배열이어야 해요")
+			}
+		}
+		return v, nil
+	default:
+		return nil, store.InvalidField(key, "문자열 배열이어야 해요")
+	}
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		text, isString := item.(string)
+		if !isString || strings.TrimSpace(text) == "" {
+			return nil, store.InvalidField(key, "문자열 배열이어야 해요")
+		}
+		out = append(out, text)
+	}
+	return out, nil
+}
+
 func optStrArg(args map[string]any, key string) *string {
 	raw, ok := args[key]
 	if !ok || raw == nil {
@@ -545,7 +575,19 @@ func Call(s *store.Store, name string, rawArgs any, ctx store.Ctx) (result map[s
 	case "hub_knowledge_sync":
 		return s.KnowledgeSync(ctx, strArg(clean, "source_id", ""), strArg(clean, "commit_sha", ""), clean["documents"])
 	case "hub_knowledge_search":
-		return s.KnowledgeSearch(ctx, strArg(clean, "query", ""), intArg(clean, "limit", 20))
+		kinds, kerr := strListArg(clean, "kinds")
+		if kerr != nil {
+			return nil, kerr
+		}
+		statuses, serr := strListArg(clean, "statuses")
+		if serr != nil {
+			return nil, serr
+		}
+		sourceIDs, srcErr := strListArg(clean, "source_ids")
+		if srcErr != nil {
+			return nil, srcErr
+		}
+		return s.KnowledgeSearch(ctx, strArg(clean, "query", ""), intArg(clean, "limit", 20), kinds, statuses, sourceIDs, optStrArg(clean, "task_id"))
 	case "hub_knowledge_get":
 		return s.KnowledgeGet(ctx, strArg(clean, "ref", ""))
 	case "hub_idea_add":
@@ -559,9 +601,13 @@ func Call(s *store.Store, name string, rawArgs any, ctx store.Ctx) (result map[s
 	case "hub_idea_reply":
 		return s.IdeaReply(ctx, clean)
 	case "hub_dcr_create":
-		return s.DCRCreate(ctx, strArg(clean, "title", ""), strArg(clean, "rationale", ""), strArg(clean, "proposal", ""), clean["target_refs"])
+		return s.DCRCreate(ctx, strArg(clean, "title", ""), strArg(clean, "rationale", ""), strArg(clean, "proposal", ""), clean["target_refs"], strArg(clean, "request_id", ""))
+	case "hub_dcr_update":
+		return s.DCRUpdate(ctx, strArg(clean, "id", ""), intArg(clean, "expected_version", 0), clean["fields"], strArg(clean, "request_id", ""))
+	case "hub_dcr_withdraw":
+		return s.DCRWithdraw(ctx, strArg(clean, "id", ""), intArg(clean, "expected_version", 0), strArg(clean, "rationale", ""), strArg(clean, "request_id", ""))
 	case "hub_dcr_decide":
-		return s.DCRDecide(ctx, strArg(clean, "id", ""), intArg(clean, "expected_version", 0), strArg(clean, "outcome", ""), strArg(clean, "rationale", ""))
+		return s.DCRDecide(ctx, strArg(clean, "id", ""), intArg(clean, "expected_version", 0), strArg(clean, "outcome", ""), strArg(clean, "rationale", ""), strArg(clean, "request_id", ""))
 	case "hub_dcr_list":
 		return s.DCRList(ctx, strArg(clean, "status", ""))
 	case "hub_dcr_get":

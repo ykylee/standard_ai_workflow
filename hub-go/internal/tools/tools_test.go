@@ -28,16 +28,16 @@ func openTestStore(t *testing.T) *store.Store {
 }
 
 func TestVisibleToolsAndSchemas(t *testing.T) {
-	if len(ToolOrder) != 97 || len(Tools) != 97 {
-		t.Fatalf("expected 97 tools, got order=%d map=%d", len(ToolOrder), len(Tools))
+	if len(ToolOrder) != 99 || len(Tools) != 99 {
+		t.Fatalf("expected 99 tools, got order=%d map=%d", len(ToolOrder), len(Tools))
 	}
 	anon := VisibleTools(false)
 	if len(anon) != 6 {
 		t.Fatalf("expected 6 bootstrap tools, got %d", len(anon))
 	}
 	authed := VisibleTools(true)
-	if len(authed) != 94 {
-		t.Fatalf("expected 94 callsign tools, got %d", len(authed))
+	if len(authed) != 96 {
+		t.Fatalf("expected 96 callsign tools, got %d", len(authed))
 	}
 	if len(VisibleToolsFor("environment")) != 9 {
 		t.Fatalf("expected 9 environment-visible tools, got %d", len(VisibleToolsFor("environment")))

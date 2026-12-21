@@ -53,7 +53,7 @@ func TestKnowledgeAndDCRLifecycle(t *testing.T) {
 	if _, err = st.KnowledgeSync(agentCtx, "repo-docs", sha, []any{doc, oldADR}); err != nil {
 		t.Fatal(err)
 	}
-	search, err := st.KnowledgeSearch(agentCtx, "shared baseline", 20)
+	search, err := st.KnowledgeSearch(agentCtx, "shared baseline", 20, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,26 +82,26 @@ func TestKnowledgeAndDCRLifecycle(t *testing.T) {
 	defer embeddingServer.Close()
 	t.Setenv("WORKFLOW_HUB_EMBEDDING_URL", embeddingServer.URL)
 	t.Setenv("WORKFLOW_HUB_EMBEDDING_MODEL", "fixture-e5")
-	semantic, err := st.KnowledgeSearch(agentCtx, "unrelated semantic query", 20)
+	semantic, err := st.KnowledgeSearch(agentCtx, "unrelated semantic query", 20, nil, nil, nil, nil)
 	if err != nil || semantic["search_mode"] != "hybrid" || semantic["total"] != 2 {
 		t.Fatalf("semantic search=%#v, err=%v", semantic, err)
 	}
 	failing = true
-	fallback, err := st.KnowledgeSearch(agentCtx, "shared baseline", 20)
+	fallback, err := st.KnowledgeSearch(agentCtx, "shared baseline", 20, nil, nil, nil, nil)
 	if err != nil || fallback["search_mode"] != "keyword" || fallback["total"] != 1 {
 		t.Fatalf("keyword fallback=%#v, err=%v", fallback, err)
 	}
 	failing = false
 	oldRef := "git:" + repo + ":" + oldPath + "@" + sha
-	dcr, err := st.DCRCreate(agentCtx, "Test Choice", "Current rule is insufficient.", "Adopt the new rule.", []any{oldRef})
+	dcr, err := st.DCRCreate(agentCtx, "Test Choice", "Current rule is insufficient.", "Adopt the new rule.", []any{oldRef}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	id := dcr["id"].(string)
-	if _, err = st.DCRDecide(agentCtx, id, 1, "approve", "should fail"); err == nil {
+	if _, err = st.DCRDecide(agentCtx, id, 1, "approve", "should fail", ""); err == nil {
 		t.Fatal("unapproved agent decided DCR")
 	}
-	approved, err := st.DCRDecide(ownerCtx, id, 1, "approve", "Approved by owner.")
+	approved, err := st.DCRDecide(ownerCtx, id, 1, "approve", "Approved by owner.", "")
 	if err != nil {
 		t.Fatal(err)
 	}

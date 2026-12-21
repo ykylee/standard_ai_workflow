@@ -981,7 +981,7 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		}
 		decision, _ := body["decision"].(string)
 		rationale, _ := body["rationale"].(string)
-		result, err := s.cfg.Store.DCRDecide(store.Ctx{Now: now, Via: "ui", Principal: principal}, parts[3], expected, decision, rationale)
+		result, err := s.cfg.Store.DCRDecide(store.Ctx{Now: now, Via: "ui", Principal: principal}, parts[3], expected, decision, rationale, "")
 		if err != nil {
 			writeScreenError(w, err)
 			return
@@ -1235,7 +1235,7 @@ func (s *Server) screenGuide(pid string, principal *store.Principal) (map[string
 
 func (s *Server) screenWiki(pid string, r *http.Request, ctx store.Ctx) (map[string]any, error) {
 	if q := pytext.Strip(r.URL.Query().Get("q")); q != "" {
-		return s.cfg.Store.KnowledgeSearch(ctx, q, 50)
+		return s.cfg.Store.KnowledgeSearch(ctx, q, 50, nil, nil, nil, nil)
 	}
 	return s.cfg.Store.WikiListOf(pid, r.URL.Query().Get("prefix"))
 }

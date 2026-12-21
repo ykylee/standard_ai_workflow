@@ -538,8 +538,8 @@ var ToolOrder = []*ToolSpec{
 		Properties: map[string]map[string]any{"source_id": {"type": "string"}, "commit_sha": {"type": "string"}, "documents": {"type": "array"}}, Required: []string{"source_id", "commit_sha", "documents"},
 	},
 	{
-		Name: "hub_knowledge_search", Bundle: "token", Description: "프로젝트 범위 지식 검색. 결과에 정본·커밋·판 provenance를 포함한다.",
-		Properties: map[string]map[string]any{"query": {"type": "string"}, "limit": {"type": "integer"}}, Required: []string{"query"},
+		Name: "hub_knowledge_search", Bundle: "token", Description: "프로젝트 범위 지식 검색. 결과에 정본·커밋·판 provenance와 relations를 포함한다. kinds · statuses · source_ids · task_id 로 거른다.",
+		Properties: map[string]map[string]any{"query": {"type": "string"}, "kinds": {"type": "array"}, "statuses": {"type": "array"}, "source_ids": {"type": "array"}, "task_id": {"type": "string"}, "limit": {"type": "integer"}}, Required: []string{"query"},
 	},
 	{
 		Name: "hub_knowledge_get", Bundle: "token", Description: "provenance ref로 고정된 문서 판 또는 Wiki revision을 조회한다.",
@@ -547,11 +547,19 @@ var ToolOrder = []*ToolSpec{
 	},
 	{
 		Name: "hub_dcr_create", Bundle: "token", Description: "프로젝트 결정 변경 제안(DCR)을 생성한다. 수락은 승인된 human owner만 할 수 있다.",
-		Properties: map[string]map[string]any{"title": {"type": "string"}, "rationale": {"type": "string"}, "proposal": {"type": "string"}, "target_refs": {"type": "array"}}, Required: []string{"title", "rationale", "proposal"},
+		Properties: map[string]map[string]any{"title": {"type": "string"}, "rationale": {"type": "string"}, "proposal": {"type": "string"}, "target_refs": {"type": "array"}, "request_id": {"type": "string", "description": "멱등 키 — 같은 값으로 다시 보내면 처음 결과를 돌려준다"}}, Required: []string{"title", "rationale", "proposal"},
 	},
 	{
-		Name: "hub_dcr_decide", Bundle: "token", Description: "DCR 승인/거절. 승인하면 같은 트랜잭션에서 새 ADR 을 허브 위키 decisions/adr-NNN-*.md 에 쓰고 DCR 은 accepted 가 된다 (Git 커밋 불필요 — 저장소에 두려면 위키 내보내기).",
-		Properties: map[string]map[string]any{"id": {"type": "string"}, "expected_version": {"type": "integer"}, "outcome": {"type": "string"}, "rationale": {"type": "string"}}, Required: []string{"id", "expected_version", "outcome", "rationale"},
+		Name: "hub_dcr_update", Bundle: "token", Description: "열린 DCR의 title · rationale · proposal · target_refs 를 고친다. project writer가 할 수 있고 version이 맞아야 한다.",
+		Properties: map[string]map[string]any{"id": {"type": "string"}, "expected_version": {"type": "integer"}, "fields": {"type": "object"}, "request_id": {"type": "string", "description": "멱등 키 — 같은 값으로 다시 보내면 처음 결과를 돌려준다"}}, Required: []string{"id", "expected_version", "fields"},
+	},
+	{
+		Name: "hub_dcr_withdraw", Bundle: "token", Description: "열린 DCR을 철회한다. 제안과 철회 근거·이력은 남는다.",
+		Properties: map[string]map[string]any{"id": {"type": "string"}, "expected_version": {"type": "integer"}, "rationale": {"type": "string"}, "request_id": {"type": "string", "description": "멱등 키 — 같은 값으로 다시 보내면 처음 결과를 돌려준다"}}, Required: []string{"id", "expected_version", "rationale"},
+	},
+	{
+		Name: "hub_dcr_decide", Bundle: "token", Description: "DCR 승인/거절. 승인하면 같은 트랜잭션에서 새 ADR 을 허브 위키 decisions/adr-NNN-*.md 에 쓰고 DCR 은 accepted 가 된다 (Git 커밋 불필요 — 저장소에 두려면 위키 내보내기). 대체되는 Hub Wiki ADR은 superseded로 표시한다.",
+		Properties: map[string]map[string]any{"id": {"type": "string"}, "expected_version": {"type": "integer"}, "outcome": {"type": "string"}, "rationale": {"type": "string"}, "request_id": {"type": "string", "description": "멱등 키 — 같은 값으로 다시 보내면 처음 결과를 돌려준다"}}, Required: []string{"id", "expected_version", "outcome", "rationale"},
 	},
 	{
 		Name: "hub_dcr_list", Bundle: "token", Description: "프로젝트 DCR 목록과 현재 상태.",

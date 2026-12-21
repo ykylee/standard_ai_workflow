@@ -19,6 +19,99 @@ _ADR_PATH = re.compile(r"(?:^|/)adr-\d{3,}-.+\.md$", re.I)
 _ADR_STATUS = re.compile(r"^status:\s*([a-z_-]+)\s*$", re.M | re.I)
 
 
+def _frontmatter(body: str) -> str:
+    if body.startswith("---\n"):
+        end = body.find("\n---", 4)
+        if end > 0:
+            return body[4:end]
+    return ""
+
+
+def _fm_value(body: str, key: str) -> str:
+    fm = _frontmatter(body)
+    if not fm:
+        return ""
+    match = re.search(rf"^{re.escape(key)}:\s*(.*?)\s*$", fm, re.M | re.I)
+    return match.group(1).strip() if match else ""
+
+
+def _fm_list(body: str, key: str) -> list[str]:
+    raw = _fm_value(body, key)
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, list):
+            return [str(x) for x in parsed if isinstance(x, str) and x]
+    except (TypeError, ValueError):
+        pass
+    cleaned = raw.strip().strip("\"'")
+    if cleaned and cleaned not in ("[]", "null"):
+        return [part.strip().strip("\"'") for part in cleaned.split(",") if part.strip()]
+    return []
+
+
+def _body_status(body: str, fallback: str) -> str:
+    raw = _fm_value(body, "status")
+    if raw:
+        value = raw.strip().strip("\"'").lower()
+        if value:
+            return value
+    match = _ADR_STATUS.search(body)
+    return match.group(1).lower() if match else fallback
+
+
+def _mark_adr_superseded(body: str, new_ref: str) -> str:
+    """ADR 본문 frontmatter 만 superseded 로 표시한다 — 본문 나머지는 그대로 둔다."""
+    if body.startswith("---\n"):
+        end = body.find("\n---", 4)
+        if end > 0:
+            lines = body[4:end].split("\n")
+            out: list[str] = []
+            has_status = has_by = False
+            for line in lines:
+                if re.match(r"^status:\s*", line, re.I):
+                    out.append("status: superseded")
+                    has_status = True
+                elif re.match(r"^superseded_by:\s*", line, re.I):
+                    out.append(f"superseded_by: {new_ref}")
+                    has_by = True
+                else:
+                    out.append(line)
+            if not has_status:
+                out.append("status: superseded")
+            if not has_by:
+                out.append(f"superseded_by: {new_ref}")
+            return "---\n" + "\n".join(out) + body[end:]
+    return f"---\ntype: decision\nstatus: superseded\nsuperseded_by: {new_ref}\n---\n\n{body}"
+
+
+def _canonical_ref(ref: str) -> str:
+    if not isinstance(ref, str):
+        return ""
+    if ref.startswith("hub-wiki:"):
+        return "hub-wiki:" + ref[len("hub-wiki:"):].rsplit("@", 1)[0]
+    if ref.startswith("hub-dcr:"):
+        return "hub-dcr:" + ref[len("hub-dcr:"):].rsplit("@", 1)[0]
+    if ref.startswith("hub-memory:"):
+        return "hub-memory:" + ref[len("hub-memory:"):].rsplit("@", 1)[0]
+    if ref.startswith("git:"):
+        value = ref[4:].rsplit("@", 1)[0]
+        repo, sep, path = value.partition(":")
+        return f"{repo}:{path}" if sep else ref
+    return ref
+
+
+def _json_list(raw: Any) -> list[str]:
+    try:
+        value = json.loads(raw) if isinstance(raw, str) else raw
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, str)]
+
+
 def check_source(conn: Any, pid: str, source_id: Any, repo_key: Any, allowlist: Any) -> tuple[str, str, list[str]]:
     """지식 원본 등록의 검사 — 도구와 승인 요청이 같은 함수로 잰다. 경로는 처음 나온 순서로 겹침을 뺀다."""
     if not isinstance(source_id, str) or not _ID.fullmatch(source_id):
@@ -236,16 +329,118 @@ class Knowledge:
             )
         return {"source_id": source_id, "commit_sha": commit_sha.lower(), "documents": added}
 
-    def search(self, ctx: Ctx, query: str, limit: int = 20) -> dict[str, Any]:
+    def _relation_index(self, conn: Any, pid: str) -> dict[str, Any]:
+        wiki_versions = {
+            r["path"]: r["version"]
+            for r in conn.execute("SELECT path,version FROM wiki_page WHERE project_id=?", (pid,))
+        }
+        affected_by: dict[str, list[str]] = {}
+        superseded_by: dict[str, list[str]] = {}
+        records_by_adr: dict[str, str] = {}
+        dcrs: dict[str, dict[str, Any]] = {}
+        for d in conn.execute(
+            "SELECT id,status,version,target_refs_json,adr_path,supersedes_json FROM decision_change WHERE project_id=? ORDER BY created_at",
+            (pid,),
+        ):
+            ref = f"hub-dcr:{d['id']}@{d['version']}"
+            targets = _json_list(d["target_refs_json"])
+            supersedes = _json_list(d["supersedes_json"])
+            adr_path = d["adr_path"] or ""
+            adr_ref = f"hub-wiki:{adr_path}@{wiki_versions.get(adr_path, 1)}" if adr_path else ""
+            dcrs[d["id"]] = {
+                "ref": ref, "targets": targets, "supersedes": supersedes,
+                "adr_ref": adr_ref, "adr_path": adr_path,
+            }
+            for target in targets:
+                affected_by.setdefault(_canonical_ref(target), []).append(ref)
+            for old in supersedes:
+                if adr_ref:
+                    superseded_by.setdefault(_canonical_ref(old), []).append(adr_ref)
+            if adr_path:
+                records_by_adr[f"hub-wiki:{adr_path}"] = ref
+        return {
+            "affected_by": affected_by, "superseded_by": superseded_by,
+            "records_by_adr": records_by_adr, "dcrs": dcrs,
+        }
+
+    def _relations_for(
+        self, index: dict[str, Any], *, ref: str, canonical_ref: str, kind: str,
+        body: str, dcr_id: str | None = None,
+    ) -> list[dict[str, str]]:
+        out: list[dict[str, str]] = []
+        seen: set[tuple[str, str]] = set()
+
+        def add(relation: str, target: str) -> None:
+            if not target or target == ref or (relation, target) in seen:
+                return
+            seen.add((relation, target))
+            out.append({"relation": relation, "ref": target})
+
+        if kind in ("adr", "design_doc", "wiki"):
+            for old in _fm_list(body, "supersedes"):
+                add("supersedes", old)
+            for new in _fm_list(body, "superseded_by"):
+                add("superseded_by", new)
+            for dcr_ref in index["affected_by"].get(canonical_ref, []):
+                add("affected_by", dcr_ref)
+            for new_ref in index["superseded_by"].get(canonical_ref, []):
+                add("superseded_by", new_ref)
+            if kind == "adr":
+                dcr_ref = index["records_by_adr"].get(canonical_ref)
+                if dcr_ref:
+                    add("records", dcr_ref)
+        if kind == "dcr" and dcr_id and dcr_id in index["dcrs"]:
+            meta = index["dcrs"][dcr_id]
+            for target in meta["targets"]:
+                add("records", target)
+            for old in meta["supersedes"]:
+                add("supersedes", old)
+            if meta["adr_ref"]:
+                add("records", meta["adr_ref"])
+        return out
+
+    def search(
+        self,
+        ctx: Ctx,
+        query: str,
+        limit: int = 20,
+        kinds: list[Any] | None = None,
+        statuses: list[Any] | None = None,
+        source_ids: list[Any] | None = None,
+        task_id: str | None = None,
+    ) -> dict[str, Any]:
         _, pid = self._read_identity(ctx)
         if not isinstance(query, str) or not query.strip():
             raise invalid_field("query", "검색어가 비었어요")
+
+        def filter_values(raw: Any, field: str) -> set[str] | None:
+            if raw is None:
+                return None
+            if not isinstance(raw, list) or any(not isinstance(x, str) or not x.strip() for x in raw):
+                raise invalid_field(field, "문자열 배열이어야 해요")
+            return set(raw)
+
+        kind_filter = filter_values(kinds, "kinds")
+        status_filter = filter_values(statuses, "statuses")
+        source_filter = filter_values(source_ids, "source_ids")
+        if task_id is not None and (not isinstance(task_id, str) or not task_id.strip()):
+            raise invalid_field("task_id", "비어 있지 않은 task ID가 필요해요")
         words = query.lower().split()
-        hits = []
+        hits: list[dict[str, Any]] = []
         lexical_refs: set[str] = set()
         semantic_refs: set[str] = set()
         semantic_counts = {"git": 0, "wiki": 0, "dcr": 0, "memory": 0}
         with self.store.read() as conn:
+            relation_index = self._relation_index(conn, pid)
+            task_text = ""
+            if task_id is not None:
+                task = conn.execute(
+                    "SELECT title,description,plan_md,fields_json FROM task WHERE project_id=? AND id=?",
+                    (pid, task_id.strip()),
+                ).fetchone()
+                if not task:
+                    raise not_found(f"task가 없어요: {task_id}")
+                task_text = "\n".join(str(task[k]) for k in ("title", "description", "plan_md", "fields_json"))
             rows = conn.execute(
                 "SELECT r.*,s.repo_key FROM knowledge_revision r JOIN knowledge_source s ON s.project_id=r.project_id AND s.id=r.source_id WHERE r.project_id=? AND r.revision=(SELECT MAX(r2.revision) FROM knowledge_revision r2 WHERE r2.project_id=r.project_id AND r2.source_id=r.source_id AND r2.path=r.path) ORDER BY r.path",
                 (pid,),
@@ -255,21 +450,19 @@ class Knowledge:
                 lexical = all(w in hay for w in words)
                 if lexical or (embedding.configured() and semantic_counts["git"] < 50):
                     is_adr = bool(_ADR_PATH.search(r["path"])) or "adr_id:" in r["body_md"]
-                    adr_status = _ADR_STATUS.search(r["body_md"]) if is_adr else None
                     status = (
                         "superseded"
                         if r["status"] == "superseded"
-                        else (
-                            (adr_status.group(1).lower() if adr_status else r["status"])
-                            if is_adr
-                            else r["status"]
-                        )
+                        else (_body_status(r["body_md"], r["status"]) if is_adr else r["status"])
                     )
+                    ref = f"git:{r['repo_key']}:{r['path']}@{r['commit_sha']}"
+                    canonical = f"{r['repo_key']}:{r['path']}"
+                    kind = "adr" if is_adr else "design_doc"
                     hits.append(
                         {
-                            "ref": f"git:{r['repo_key']}:{r['path']}@{r['commit_sha']}",
-                            "canonical_ref": f"{r['repo_key']}:{r['path']}",
-                            "kind": "adr" if is_adr else "design_doc",
+                            "ref": ref,
+                            "canonical_ref": canonical,
+                            "kind": kind,
                             "title": r["title"],
                             "path": r["path"],
                             "status": status,
@@ -278,8 +471,11 @@ class Knowledge:
                             "source_sha": r["commit_sha"],
                             "content_sha256": r["content_sha256"],
                             "updated_at": r["created_at"],
-                            "relations": [],
+                            "relations": self._relations_for(
+                                relation_index, ref=ref, canonical_ref=canonical, kind=kind, body=r["body_md"]
+                            ),
                             "excerpt": r["body_md"][:240],
+                            "_source_id": r["source_id"],
                         }
                     )
                     if lexical:
@@ -295,20 +491,30 @@ class Knowledge:
                 hay = f"{r['path']}\n{r['body_md']}".lower()
                 lexical = all(w in hay for w in words)
                 if lexical or (embedding.configured() and semantic_counts["wiki"] < 50):
+                    is_adr = (
+                        bool(_ADR_PATH.search(r["path"]))
+                        or "adr_id:" in r["body_md"]
+                        or _fm_value(r["body_md"], "type").lower() == "decision"
+                    )
+                    kind = "adr" if is_adr else "wiki"
+                    ref = f"hub-wiki:{r['path']}@{r['version']}"
+                    canonical = f"hub-wiki:{r['path']}"
                     hits.append(
                         {
-                            "ref": f"hub-wiki:{r['path']}@{r['version']}",
-                            "canonical_ref": f"hub-wiki:{r['path']}",
-                            "kind": "wiki",
+                            "ref": ref,
+                            "canonical_ref": canonical,
+                            "kind": kind,
                             "title": r["path"],
                             "path": r["path"],
-                            "status": "active",
+                            "status": _body_status(r["body_md"], "active"),
                             "authority": "hub",
                             "revision": r["version"],
                             "source_sha": None,
                             "content_sha256": hashlib.sha256(r["body_md"].encode()).hexdigest(),
                             "updated_at": r["updated_at"],
-                            "relations": [],
+                            "relations": self._relations_for(
+                                relation_index, ref=ref, canonical_ref=canonical, kind=kind, body=r["body_md"]
+                            ),
                             "excerpt": r["body_md"][:240],
                         }
                     )
@@ -325,10 +531,12 @@ class Knowledge:
                 lexical = all(w in hay for w in words)
                 if lexical or (embedding.configured() and semantic_counts["dcr"] < 50):
                     content = f"{r['rationale']}\n{r['proposal_md']}"
+                    ref = f"hub-dcr:{r['id']}@{r['version']}"
+                    canonical = f"hub-dcr:{r['id']}"
                     hits.append(
                         {
-                            "ref": f"hub-dcr:{r['id']}@{r['version']}",
-                            "canonical_ref": f"hub-dcr:{r['id']}",
+                            "ref": ref,
+                            "canonical_ref": canonical,
                             "kind": "dcr",
                             "title": r["title"],
                             "path": None,
@@ -338,7 +546,10 @@ class Knowledge:
                             "source_sha": None,
                             "content_sha256": hashlib.sha256(content.encode()).hexdigest(),
                             "updated_at": r["updated_at"],
-                            "relations": [],
+                            "relations": self._relations_for(
+                                relation_index, ref=ref, canonical_ref=canonical, kind="dcr",
+                                body=content, dcr_id=r["id"],
+                            ),
                             "excerpt": content[:240],
                         }
                     )
@@ -376,6 +587,16 @@ class Knowledge:
                     if embedding.configured() and semantic_counts["memory"] < 50:
                         semantic_refs.add(hits[-1]["ref"])
                         semantic_counts["memory"] += 1
+        if kind_filter:
+            hits = [h for h in hits if h["kind"] in kind_filter]
+        if status_filter:
+            hits = [h for h in hits if h["status"] in status_filter]
+        if source_filter:
+            hits = [h for h in hits if h.get("_source_id") in source_filter and h["authority"] == "git"]
+        if task_id is not None:
+            hits = [h for h in hits if h["ref"] in task_text or h["canonical_ref"] in task_text]
+        for h in hits:
+            h.pop("_source_id", None)
         search_mode = "keyword"
         if embedding.configured() and hits:
             semantic_hits = [h for h in hits if h["ref"] in semantic_refs]
@@ -398,6 +619,7 @@ class Knowledge:
         if not isinstance(ref, str):
             raise invalid_field("ref", "문자열이어야 해요")
         with self.store.read() as conn:
+            relation_index = self._relation_index(conn, pid)
             if ref.startswith("hub-dcr:"):
                 key, sep, rev = ref[len("hub-dcr:") :].rpartition("@")
                 if not sep or not rev.isdigit():
@@ -408,7 +630,12 @@ class Knowledge:
                 ).fetchone()
                 if not row or row["version"] != int(rev):
                     raise not_found(f"knowledge ref가 없어요: {ref}")
-                return self.dcr_get(ctx, key)
+                result = self.dcr_get(ctx, key)
+                result["relations"] = self._relations_for(
+                    relation_index, ref=ref, canonical_ref=f"hub-dcr:{key}",
+                    kind="dcr", body="", dcr_id=key,
+                )
+                return result
             if ref.startswith("hub-memory:"):
                 key, sep, rev = ref[len("hub-memory:") :].rpartition("@")
                 if not sep or not rev.isdigit():
@@ -428,6 +655,7 @@ class Knowledge:
                     "revision": row["version"],
                     "updated_by": row["updated_by"],
                     "updated_at": row["updated_at"],
+                    "relations": [],
                 }
             if ref.startswith("hub-wiki:"):
                 key, sep, rev = ref[len("hub-wiki:") :].rpartition("@")
@@ -441,14 +669,26 @@ class Knowledge:
                     raise not_found(f"knowledge ref가 없어요: {ref}")
                 if row["status"] == "tombstone":
                     raise not_found(f"위키 revision은 삭제 표식이에요: {ref}")
+                is_adr = (
+                    bool(_ADR_PATH.search(row["path"]))
+                    or "adr_id:" in row["body_md"]
+                    or _fm_value(row["body_md"], "type").lower() == "decision"
+                )
+                kind = "adr" if is_adr else "wiki"
+                canonical = f"hub-wiki:{row['path']}"
                 return {
                     "ref": ref,
-                    "kind": "wiki",
+                    "kind": kind,
                     "path": row["path"],
                     "body": row["body_md"],
                     "revision": row["revision"],
+                    "status": _body_status(row["body_md"], row["status"] if row["status"] != "active" else "active"),
                     "authority": "hub",
                     "updated_at": row["updated_at"],
+                    "relations": self._relations_for(
+                        relation_index, ref=ref, canonical_ref=canonical,
+                        kind=kind, body=row["body_md"],
+                    ),
                 }
             m = re.fullmatch(r"git:([^:]+):(.+)@([0-9a-f]{7,40})", ref)
             if not m:
@@ -461,9 +701,17 @@ class Knowledge:
             ).fetchone()
             if not row:
                 raise not_found(f"knowledge ref가 없어요: {ref}")
+            is_adr = bool(_ADR_PATH.search(row["path"])) or "adr_id:" in row["body_md"]
+            kind = "adr" if is_adr else "design_doc"
+            status = (
+                "superseded"
+                if row["status"] == "superseded"
+                else (_body_status(row["body_md"], row["status"]) if is_adr else row["status"])
+            )
+            canonical = f"{m.group(1)}:{m.group(2)}"
             return {
                 "ref": ref,
-                "kind": "design_doc",
+                "kind": kind,
                 "path": row["path"],
                 "title": row["title"],
                 "body": row["body_md"],
@@ -471,7 +719,11 @@ class Knowledge:
                 "revision": row["revision"],
                 "source_sha": row["commit_sha"],
                 "content_sha256": row["content_sha256"],
-                "status": row["status"],
+                "status": status,
+                "relations": self._relations_for(
+                    relation_index, ref=ref, canonical_ref=canonical,
+                    kind=kind, body=row["body_md"],
+                ),
             }
 
     def dcr_list(self, ctx: Ctx, status: str | None = None) -> dict[str, Any]:
@@ -516,6 +768,7 @@ class Knowledge:
         rationale: str,
         proposal: str,
         target_refs: list[Any] | None = None,
+        request_id: str | None = None,
     ) -> dict[str, Any]:
         p, pid = self._identity(ctx)
         if not all(isinstance(x, str) and x.strip() for x in (title, rationale, proposal)):
@@ -535,7 +788,8 @@ class Knowledge:
                 "source_sha": current.get("source_sha"),
                 "content_sha256": current.get("content_sha256"),
             }
-        with self.store.write() as conn:
+
+        def do(conn: Any) -> dict[str, Any]:
             row = conn.execute(
                 "SELECT COALESCE(MAX(CAST(SUBSTR(id,5) AS INTEGER)),0)+1 FROM decision_change WHERE project_id=?",
                 (pid,),
@@ -568,10 +822,128 @@ class Knowledge:
                     _json({"status": "open", "title": title.strip()}),
                 ),
             )
-        return {"id": dcr_id, "status": "open", "version": 1, "title": title.strip()}
+            return {"id": dcr_id, "status": "open", "version": 1, "title": title.strip()}
+
+        return self.store.idempotent(ctx, request_id, do)
+
+    def dcr_update(
+        self,
+        ctx: Ctx,
+        dcr_id: str,
+        expected_version: int,
+        fields: dict[str, Any],
+        request_id: str | None = None,
+    ) -> dict[str, Any]:
+        p, pid = self._identity(ctx)
+        if not isinstance(fields, dict) or not fields:
+            raise invalid_field("fields", "바꿀 칸이 하나 이상 필요해요")
+        unknown = sorted(set(fields) - {"title", "rationale", "proposal", "target_refs"})
+        if unknown:
+            raise invalid_field("fields", f"허용 칸은 title · rationale · proposal · target_refs 예요: {', '.join(unknown)}")
+        for field in ("title", "rationale", "proposal"):
+            if field in fields:
+                value = fields[field]
+                if not isinstance(value, str) or not value.strip():
+                    raise invalid_field(field, "비어 있지 않은 문자열이 필요해요")
+                scan_secrets(value, field)
+        new_refs: list[str] | None = None
+        new_bases: dict[str, Any] | None = None
+        if "target_refs" in fields:
+            raw_refs = fields["target_refs"]
+            if not isinstance(raw_refs, list) or any(not isinstance(x, str) for x in raw_refs):
+                raise invalid_field("target_refs", "문자열 배열이어야 해요")
+            new_refs = list(raw_refs)
+            new_bases = {}
+            for ref in new_refs:
+                current = self.get(ctx, ref)
+                new_bases[ref] = {
+                    "revision": current["revision"],
+                    "source_sha": current.get("source_sha"),
+                    "content_sha256": current.get("content_sha256"),
+                }
+
+        def do(conn: Any) -> dict[str, Any]:
+            row = conn.execute(
+                "SELECT * FROM decision_change WHERE project_id=? AND id=?", (pid, dcr_id)
+            ).fetchone()
+            if not row:
+                raise not_found(f"DCR이 없어요: {dcr_id}")
+            if row["version"] != expected_version:
+                raise version_conflict(row["version"], dict(row))
+            if row["status"] != "open":
+                raise HubError(409, "invalid_dcr_transition", f"open 상태만 바꿀 수 있어요: {row['status']}")
+            title = str(fields.get("title", row["title"])).strip()
+            rationale = str(fields.get("rationale", row["rationale"])).strip()
+            proposal = str(fields.get("proposal", row["proposal_md"]))
+            if len((title + rationale + proposal).encode("utf-8")) > 150 * 1024:
+                raise invalid_field("DCR", "DCR 본문 합계는 150KB까지")
+            target_json = _json(new_refs) if new_refs is not None else row["target_refs_json"]
+            base_json = _json(new_bases) if new_bases is not None else row["base_revisions_json"]
+            now = _iso(ctx.now)
+            conn.execute(
+                "UPDATE decision_change SET title=?,rationale=?,proposal_md=?,target_refs_json=?,base_revisions_json=?,version=version+1,updated_at=? WHERE project_id=? AND id=?",
+                (title, rationale, proposal, target_json, base_json, now, pid, dcr_id),
+            )
+            conn.execute(
+                "INSERT INTO decision_event(project_id,dcr_id,at,actor,op,before_json,after_json) VALUES(?,?,?,?,?,?,?)",
+                (
+                    pid, dcr_id, now, p.callsign, "update",
+                    _json({"status": "open", "version": expected_version, "title": row["title"]}),
+                    _json({"status": "open", "version": expected_version + 1, "title": title, "fields": sorted(fields)}),
+                ),
+            )
+            return {"id": dcr_id, "status": "open", "version": expected_version + 1, "title": title}
+
+        return self.store.idempotent(ctx, request_id, do)
+
+    def dcr_withdraw(
+        self,
+        ctx: Ctx,
+        dcr_id: str,
+        expected_version: int,
+        rationale: str,
+        request_id: str | None = None,
+    ) -> dict[str, Any]:
+        p, pid = self._identity(ctx)
+        if not isinstance(rationale, str) or not rationale.strip():
+            raise invalid_field("rationale", "철회 근거가 필요해요")
+        scan_secrets(rationale, "rationale")
+
+        def do(conn: Any) -> dict[str, Any]:
+            row = conn.execute(
+                "SELECT status,version FROM decision_change WHERE project_id=? AND id=?", (pid, dcr_id)
+            ).fetchone()
+            if not row:
+                raise not_found(f"DCR이 없어요: {dcr_id}")
+            if row["version"] != expected_version:
+                raise version_conflict(row["version"], dict(row))
+            if row["status"] != "open":
+                raise HubError(409, "invalid_dcr_transition", f"open 상태만 철회할 수 있어요: {row['status']}")
+            now = _iso(ctx.now)
+            conn.execute(
+                "UPDATE decision_change SET status='withdrawn',reviewer=?,decision_rationale=?,version=version+1,updated_at=? WHERE project_id=? AND id=?",
+                (p.callsign, rationale.strip(), now, pid, dcr_id),
+            )
+            conn.execute(
+                "INSERT INTO decision_event(project_id,dcr_id,at,actor,op,before_json,after_json) VALUES(?,?,?,?,?,?,?)",
+                (
+                    pid, dcr_id, now, p.callsign, "withdraw",
+                    _json({"status": "open", "version": expected_version}),
+                    _json({"status": "withdrawn", "rationale": rationale.strip()}),
+                ),
+            )
+            return {"id": dcr_id, "status": "withdrawn", "version": expected_version + 1}
+
+        return self.store.idempotent(ctx, request_id, do)
 
     def dcr_decide(
-        self, ctx: Ctx, dcr_id: str, expected_version: int, outcome: str, rationale: str
+        self,
+        ctx: Ctx,
+        dcr_id: str,
+        expected_version: int,
+        outcome: str,
+        rationale: str,
+        request_id: str | None = None,
     ) -> dict[str, Any]:
         p, pid = self._identity(ctx, owner=True)
         if (
@@ -580,7 +952,9 @@ class Knowledge:
             or not rationale.strip()
         ):
             raise invalid_field("decision", "approve/reject와 판단 근거가 필요해요")
-        with self.store.write() as conn:
+        scan_secrets(rationale, "rationale")
+
+        def do(conn: Any) -> dict[str, Any]:
             row = conn.execute(
                 "SELECT * FROM decision_change WHERE project_id=? AND id=?", (pid, dcr_id)
             ).fetchone()
@@ -625,8 +999,10 @@ class Knowledge:
             # Git 저장소에 두는 것은 위키 내보내기(hub_wiki_export)의 일이다 — 승인을 Git 커밋에 묶지 않는다.
             status = "accepted" if outcome == "approve" else "rejected"
             now = _iso(ctx.now)
-            adr = None
+            adr: str | None = None
             written: dict[str, Any] | None = None
+            adr_id = adr_path = digest = ""
+            superseded_refs: list[str] = []
             if outcome == "approve":
                 max_adr = 0
                 # 번호는 Git 지식 원본과 허브 위키의 ADR 을 모두 본다 — 한쪽만 보면 번호가 겹친다
@@ -664,10 +1040,28 @@ class Knowledge:
                 )
                 scan_secrets(adr, "adr")
                 digest = hashlib.sha256(adr.encode()).hexdigest()
+                pages: list[dict[str, Any]] = [
+                    {"path": adr_path, "body": adr, "expected_version": 0, "delete": False, "source": None}
+                ]
+                old_wiki_paths: list[str] = []
+                for target in superseded_refs:
+                    if target.startswith("hub-wiki:"):
+                        old_path = target[len("hub-wiki:") :].rsplit("@", 1)[0]
+                        old = conn.execute(
+                            "SELECT version,body_md FROM wiki_page WHERE project_id=? AND path=?",
+                            (pid, old_path),
+                        ).fetchone()
+                        if old:
+                            pages.append({
+                                "path": old_path,
+                                "body": _mark_adr_superseded(old["body_md"], f"hub-wiki:{adr_path}"),
+                                "expected_version": old["version"],
+                                "delete": False,
+                                "source": None,
+                            })
+                            old_wiki_paths.append(old_path)
                 written = Wiki(self.store).write_pages(
-                    conn, ctx, pid, str(p.callsign),
-                    [{"path": adr_path, "body": adr, "expected_version": 0, "delete": False, "source": None}],
-                    f"{adr_id} — {dcr_id} 승인")
+                    conn, ctx, pid, str(p.callsign), pages, f"{adr_id} — {dcr_id} 승인")
                 # 대체되는 Git ADR 은 지식 원본에서 superseded 로 (그 문서 자체는 고치지 않는다 — D2)
                 for target in superseded_refs:
                     if target.startswith("git:") and ":" in target[4:]:
@@ -677,14 +1071,17 @@ class Knowledge:
                             (pid, old_path),
                         )
                 conn.execute(
-                    "UPDATE decision_change SET status=?,reviewer=?,decision_rationale=?,adr_path=?,adr_sha256=?,version=version+1,updated_at=? WHERE project_id=? AND id=?",
-                    (status, p.callsign, rationale.strip(), adr_path, digest, now, pid, dcr_id),
+                    "UPDATE decision_change SET status=?,reviewer=?,decision_rationale=?,adr_path=?,adr_sha256=?,supersedes_json=?,version=version+1,updated_at=? WHERE project_id=? AND id=?",
+                    (status, p.callsign, rationale.strip(), adr_path, digest, _json(superseded_refs), now, pid, dcr_id),
                 )
             else:
                 conn.execute(
                     "UPDATE decision_change SET status=?,reviewer=?,decision_rationale=?,version=version+1,updated_at=? WHERE project_id=? AND id=?",
                     (status, p.callsign, rationale.strip(), now, pid, dcr_id),
                 )
+            after_event: dict[str, Any] = {"status": status, "rationale": rationale.strip()}
+            if outcome == "approve":
+                after_event["supersedes"] = superseded_refs
             conn.execute(
                 "INSERT INTO decision_event(project_id,dcr_id,at,actor,op,before_json,after_json) VALUES(?,?,?,?,?,?,?)",
                 (
@@ -694,18 +1091,20 @@ class Knowledge:
                     p.callsign,
                     outcome,
                     _json({"status": "open", "version": expected_version}),
-                    _json({"status": status, "rationale": rationale.strip()}),
+                    _json(after_event),
                 ),
             )
-        result: dict[str, Any] = {"id": dcr_id, "status": status, "version": expected_version + 1}
-        if adr is not None and written is not None:
-            result.update(
-                {
-                    "adr_id": adr_id,
-                    "adr_path": adr_path,
-                    "content": adr,
-                    "content_sha256": digest,
-                    "wiki": {"path": adr_path, "version": written["pages"][0]["version"], "ingest_id": written["ingest_id"]},
-                }
-            )
-        return result
+            result: dict[str, Any] = {"id": dcr_id, "status": status, "version": expected_version + 1}
+            if adr is not None and written is not None:
+                result.update(
+                    {
+                        "adr_id": adr_id,
+                        "adr_path": adr_path,
+                        "content": adr,
+                        "content_sha256": digest,
+                        "wiki": {"path": adr_path, "version": written["pages"][0]["version"], "ingest_id": written["ingest_id"]},
+                    }
+                )
+            return result
+
+        return self.store.idempotent(ctx, request_id, do)

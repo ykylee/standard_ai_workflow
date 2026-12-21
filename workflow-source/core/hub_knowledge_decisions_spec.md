@@ -4,7 +4,7 @@
 - 범위: 3.1 Hub Wiki/Memory Index를 확장하는 source sync와 decision workflow; Git 작업은 export instruction까지만 다룬다.
 - 대상 독자: Python·Go hub 구현자, project owner, 검증자
 - 상태: design contract accepted 2026-11-24 — TASK-2026-11-24-main-002, ADR-036; implementation WBS-59.3~59.4
-- 최종 수정일: 2026-11-26
+- 최종 수정일: 2026-12-21
 - 관련 문서: `../../docs/planning/project-knowledge-decisions-concept-2026-11.md`, `../../docs/planning/project-knowledge-decisions-requirements-2026-11.md`, `./hub_spec.md`, `./hub_go_spec.md`, `../../ai-workflow/wiki/decisions/adr-036-project-knowledge-decisions.md`
 
 > D1~D3 are owner-approved. This contract is normative for implementation; any deviation requires a DCR.
@@ -43,15 +43,15 @@ hub_dcr_list(status?, target_ref?) -> DCR summaries
 hub_dcr_get(id) -> DCR + timeline + linked ADRs
 ```
 
-Each hit carries `ref`, `kind`, `title`, `status`, `authority`, `canonical_ref`, `revision`, `source_sha`, `content_sha256`, `updated_at`, `excerpt`, and `relations`. Results never cross the authorized project boundary. A Git source is read from its registered/approved remote identity and path allowlist at a pinned commit; sync cannot read an arbitrary local path or execute Git remote helpers.
+Each hit carries `ref`, `kind`, `title`, `status`, `authority`, `canonical_ref`, `revision`, `source_sha`, `content_sha256`, `updated_at`, `excerpt`, and `relations`. `kind` is one of `design_doc`, `adr`, `wiki`, `dcr`, or `memory`; Wiki ADR pages (decision frontmatter or `adr_id`) report `adr` with the frontmatter status (for example `accepted` or `superseded`). `relations` is a list of `{relation, ref}` entries with `relation` in `records`, `supersedes`, `superseded_by`, or `affected_by`, derived from document frontmatter and DCR history. `kinds`, `statuses`, `source_ids`, and `task_id` filter results (a Git-only source filter; `task_id` keeps hits whose ref or canonical ref appears in that task). Results never cross the authorized project boundary. A Git source is read from its registered/approved remote identity and path allowlist at a pinned commit; sync cannot read an arbitrary local path or execute Git remote helpers.
 
 ## 3. DCR write proposal
 
 ```text
-hub_dcr_create(target_refs, base_revisions, title, rationale, proposal, alternatives[], impacts[], validation_plan, request_id)
-hub_dcr_update(id, expected_version, fields, request_id)
-hub_dcr_decide(id, expected_version, outcome=accepted|rejected, rationale, adr_payload?, request_id)
-hub_dcr_withdraw(id, expected_version, rationale, request_id)
+hub_dcr_create(title, rationale, proposal, target_refs?, request_id?)
+hub_dcr_update(id, expected_version, fields={title?, rationale?, proposal?, target_refs?}, request_id?)
+hub_dcr_decide(id, expected_version, outcome=approve|reject, rationale, request_id?)
+hub_dcr_withdraw(id, expected_version, rationale, request_id?)
 hub_adr_export_plan(id) -> expected source SHA + path + content hash + write instructions
 ```
 
@@ -69,6 +69,8 @@ open + stale target revision → stale (requires rebase/reproposal before decisi
 - **변경 (소유자 2026-11-26, 3.7.0):** Owner approval creates a new ADR ID and writes the ADR to the Hub wiki at `decisions/adr-NNN-<slug>.md` in the same transaction; the DCR becomes `accepted` immediately. 이유: 허브 이관 뒤 위키의 정본은 허브이고 저장소의 `ai-workflow/` 는 읽기 전용 기록이라, Git 커밋을 확정 조건으로 두면 온보딩한 저장소에서 승인만으로 결정이 끝나지 않았다. It still does not push or write Git; a repository copy comes from wiki export.
 - ~~The ADR becomes `accepted` only after a subsequent Git source sync confirms the new ADR path and content hash.~~ (3.6.1 까지의 계약 — 그때 승인돼 `approved_pending_export` 에 남은 DCR 은 여전히 이 sync 로 끝낸다.)
 - The prior ADR's Git projection is marked `superseded` at approval; the old ADR body is never edited (D2), and history remains queryable by pinned revision.
+- (3.16.4~) When a Hub Wiki ADR is superseded at approval, its page gets a new revision whose frontmatter sets `status: superseded` and `superseded_by: hub-wiki:<new ADR path>`. The previous page revision is preserved and remains readable, and the new ADR, old ADR, and DCR are linked through `relations`.
+- `hub_dcr_update` and `hub_dcr_withdraw` apply only to `open` DCRs and require `expected_version`; create, update, withdraw, and decide are idempotent when retried with the same `request_id`.
 - `rejected` retains proposal and decision rationale. `withdrawn` retains history. No terminal state is silently reopened; a changed proposal uses a new DCR or explicit revision flow.
 - If target revision no longer matches `base_revisions`, decision returns 409 `stale_decision_base` without state mutation.
 

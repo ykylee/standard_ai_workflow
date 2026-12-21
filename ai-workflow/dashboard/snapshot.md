@@ -1,20 +1,20 @@
 # Quality Dashboard Snapshot
 
-- generated_at: `2026-12-15T15:44:01Z`
-- tool_version: `3.16.2`
+- generated_at: `2026-12-21T01:50:32Z`
+- tool_version: `3.16.3`
 - workspace_root: `/home/yklee/repos/standard_ai_workflow`
 
 ## Panel 1 — Drift Prevention Status
 
 - guard_status: `pass`
 - guard_cases: `7 / 7`
-- maturity_last_updated: `2026-12-15`
+- maturity_last_updated: `2026-12-21`
 - maturity_surface_changed_at: `2026-12-15`
 - maturity_stale: `False` (source: `maturity_surface_commit`)
 - harness_supported_count: `10`
-- head_commit_date: `2026-12-15`
+- head_commit_date: `2026-12-21`
 - last_updated_delta_days: `0`
-- silent_failing_cycles_count: `0` (측정 cycle 83건)
+- silent_failing_cycles_count: `0` (측정 cycle 84건)
 
 ## Panel 2 — Maturity Distribution
 
@@ -84,11 +84,11 @@
 
 | version | pass | total |
 |---|---|---|
+| Beta-v3.16.3 | 366 | 366 |
 | Beta-v3.16.2 | 366 | 366 |
 | Beta-v3.16.1 | 366 | 366 |
 | Beta-v3.16.0 | 366 | 366 |
 | Beta-v3.15.0 | 366 | 366 |
-| Beta-v3.14.1 | 365 | 365 |
 
 ## Panel 5 — Recent Release Cycle
 

@@ -4,7 +4,7 @@
 - 범위: git log 에서 추출한 release 별 Added / Changed / Fixed 항목.
 - 대상 독자: maintainer, 릴리스 매니저, 외부 consumer
 - 상태: stable (자동 생성물)
-- 최종 수정일: 2026-12-15
+- 최종 수정일: 2026-12-21
 - 관련 문서: [`./releases/`](./releases/) (release note), [`../docs/RELEASE.md`](../docs/RELEASE.md) (릴리스 절차)
 
 All notable changes to this project will be documented in this file.
@@ -12,10 +12,11 @@ All notable changes to this project will be documented in this file.
 본 파일은 `tools/release_pipeline.py changelog-gen` 으로 자동 생성됩니다 (v0.7.14+).
 수동 편집은 다음 생성 시 덮어써진다 — 형식/metadata 변경은 생성기를 고칠 것.
 
-## [Unreleased] - 2026-12-15
+## [Unreleased] - 2026-12-21
 
 ### Added
 
+- feat(hub): add optional E5 hybrid knowledge search (5f25c477)
 - feat(hub): manage environments and issue pairing codes (b690bf08)
 - feat(hub): manage reported harness history (a7b5d7d5)
 - feat(hub): require admin approval for environments (f023af9e)
@@ -307,6 +308,10 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- chore(release): refresh 3.16.3 generated contracts (fc5b1f3d)
+- chore(release): prepare 3.16.3 (8b71d028)
+- docs(architecture): refresh ADR-009 stamp (ef48b94c)
+- docs(release): record v3.16.2 publication (2298e048)
 - chore(release): refresh 3.16.2 generated contracts (ba959baa)
 - chore(release): prepare 3.16.2 (af7be9d5)
 - chore(release): record 3.16.1 publication (333bd8cd)

@@ -293,6 +293,9 @@ func (s *Store) KnowledgeSearch(ctx Ctx, query string, limit int) (map[string]an
 	}
 	words := strings.Fields(strings.ToLower(query))
 	hits := []map[string]any{}
+	lexicalRefs := map[string]bool{}
+	semanticRefs := map[string]bool{}
+	semanticCounts := map[string]int{"git": 0, "wiki": 0, "dcr": 0, "memory": 0}
 	rows, err := s.DB().Query("SELECT r.source_id,r.path,r.revision,r.commit_sha,r.content_sha256,r.title,r.body_md,r.created_at,s.repo_key,r.status FROM knowledge_revision r JOIN knowledge_source s ON s.project_id=r.project_id AND s.id=r.source_id WHERE r.project_id=? AND r.revision=(SELECT MAX(r2.revision) FROM knowledge_revision r2 WHERE r2.project_id=r.project_id AND r2.source_id=r.source_id AND r2.path=r.path) ORDER BY r.path", pid)
 	if err != nil {
 		return nil, err
@@ -312,7 +315,7 @@ func (s *Store) KnowledgeSearch(ctx Ctx, query string, limit int) (map[string]an
 				break
 			}
 		}
-		if found {
+		if found || (semanticCounts["git"] < 50 && func() bool { url, _ := embeddingConfig(); return url != "" }()) {
 			runes := []rune(body)
 			isADR := knowledgeADRPath.MatchString(path) || strings.Contains(body, "adr_id:")
 			kind := "design_doc"
@@ -326,6 +329,13 @@ func (s *Store) KnowledgeSearch(ctx Ctx, query string, limit int) (map[string]an
 				}
 			}
 			hits = append(hits, map[string]any{"ref": "git:" + repo + ":" + path + "@" + sha, "canonical_ref": repo + ":" + path, "kind": kind, "title": title, "path": path, "status": status, "authority": "git", "revision": rev, "source_sha": sha, "content_sha256": digest, "updated_at": at, "relations": []any{}, "excerpt": string(runes[:min(len(runes), 240)])})
+			if found {
+				lexicalRefs["git:"+repo+":"+path+"@"+sha] = true
+			}
+			if base, _ := embeddingConfig(); base != "" && semanticCounts["git"] < 50 {
+				semanticRefs["git:"+repo+":"+path+"@"+sha] = true
+				semanticCounts["git"]++
+			}
 		}
 	}
 	rows.Close()
@@ -348,10 +358,17 @@ func (s *Store) KnowledgeSearch(ctx Ctx, query string, limit int) (map[string]an
 				break
 			}
 		}
-		if found {
+		if found || (semanticCounts["wiki"] < 50 && func() bool { url, _ := embeddingConfig(); return url != "" }()) {
 			runes := []rune(body)
 			sum := sha256.Sum256([]byte(body))
 			hits = append(hits, map[string]any{"ref": fmt.Sprintf("hub-wiki:%s@%d", path, ver), "canonical_ref": "hub-wiki:" + path, "kind": "wiki", "title": path, "path": path, "status": "active", "authority": "hub", "revision": ver, "source_sha": nil, "content_sha256": hex.EncodeToString(sum[:]), "updated_at": at, "relations": []any{}, "excerpt": string(runes[:min(len(runes), 240)])})
+			if found {
+				lexicalRefs[fmt.Sprintf("hub-wiki:%s@%d", path, ver)] = true
+			}
+			if base, _ := embeddingConfig(); base != "" && semanticCounts["wiki"] < 50 {
+				semanticRefs[fmt.Sprintf("hub-wiki:%s@%d", path, ver)] = true
+				semanticCounts["wiki"]++
+			}
 		}
 	}
 	wiki.Close()
@@ -375,9 +392,16 @@ func (s *Store) KnowledgeSearch(ctx Ctx, query string, limit int) (map[string]an
 				break
 			}
 		}
-		if found {
+		if found || (semanticCounts["dcr"] < 50 && func() bool { url, _ := embeddingConfig(); return url != "" }()) {
 			sum := sha256.Sum256([]byte(content))
 			hits = append(hits, map[string]any{"ref": fmt.Sprintf("hub-dcr:%s@%d", id, version), "canonical_ref": "hub-dcr:" + id, "kind": "dcr", "title": title, "path": nil, "status": status, "authority": "hub", "revision": version, "source_sha": nil, "content_sha256": hex.EncodeToString(sum[:]), "updated_at": updated, "relations": []any{}, "excerpt": string([]rune(content)[:min(len([]rune(content)), 240)])})
+			if found {
+				lexicalRefs[fmt.Sprintf("hub-dcr:%s@%d", id, version)] = true
+			}
+			if base, _ := embeddingConfig(); base != "" && semanticCounts["dcr"] < 50 {
+				semanticRefs[fmt.Sprintf("hub-dcr:%s@%d", id, version)] = true
+				semanticCounts["dcr"]++
+			}
 		}
 	}
 	if err = dcrRows.Err(); err != nil {
@@ -404,10 +428,17 @@ func (s *Store) KnowledgeSearch(ctx Ctx, query string, limit int) (map[string]an
 				break
 			}
 		}
-		if found {
+		if found || (semanticCounts["memory"] < 50 && func() bool { url, _ := embeddingConfig(); return url != "" }()) {
 			sum := sha256.Sum256([]byte(body))
 			runes := []rune(body)
 			hits = append(hits, map[string]any{"ref": fmt.Sprintf("hub-memory:%s@%d", id, version), "canonical_ref": "hub-memory:" + id, "kind": "memory", "title": id, "path": nil, "status": "active", "authority": "hub", "revision": version, "source_sha": nil, "content_sha256": hex.EncodeToString(sum[:]), "updated_at": updated, "relations": []any{}, "excerpt": string(runes[:min(len(runes), 240)])})
+			if found {
+				lexicalRefs[fmt.Sprintf("hub-memory:%s@%d", id, version)] = true
+			}
+			if base, _ := embeddingConfig(); base != "" && semanticCounts["memory"] < 50 {
+				semanticRefs[fmt.Sprintf("hub-memory:%s@%d", id, version)] = true
+				semanticCounts["memory"]++
+			}
 		}
 	}
 	if err = memRows.Err(); err != nil {
@@ -415,11 +446,63 @@ func (s *Store) KnowledgeSearch(ctx Ctx, query string, limit int) (map[string]an
 		return nil, err
 	}
 	memRows.Close()
+	searchMode := "keyword"
+	if base, _ := embeddingConfig(); base != "" && len(hits) > 0 {
+		semanticHits := make([]map[string]any, 0, 200)
+		for _, hit := range hits {
+			if semanticRefs[hit["ref"].(string)] {
+				semanticHits = append(semanticHits, hit)
+			}
+		}
+		docs := make([]embeddingDocument, len(semanticHits))
+		for i, hit := range semanticHits {
+			docs[i] = embeddingDocument{Key: hit["ref"].(string), Text: fmt.Sprint(hit["title"]) + "\n" + fmt.Sprint(hit["path"]) + "\n" + fmt.Sprint(hit["excerpt"])}
+		}
+		semantic, ok := semanticScores(query, docs)
+		if ok {
+			lexicalOrder := map[string]int{}
+			semanticOrder := map[string]int{}
+			semanticRanked := append([]embeddingDocument(nil), docs...)
+			sort.SliceStable(semanticRanked, func(i, j int) bool { return semantic[semanticRanked[i].Key] > semantic[semanticRanked[j].Key] })
+			for rank, doc := range semanticRanked {
+				semanticOrder[doc.Key] = rank
+			}
+			for _, hit := range hits {
+				ref := hit["ref"].(string)
+				if lexicalRefs[ref] {
+					lexicalOrder[ref] = len(lexicalOrder)
+				}
+			}
+			sort.SliceStable(hits, func(i, j int) bool {
+				score := func(hit map[string]any) float64 {
+					ref := hit["ref"].(string)
+					v := 0.0
+					if rank, exists := lexicalOrder[ref]; exists {
+						v += 1.0 / (60 + float64(rank))
+					}
+					if rank, exists := semanticOrder[ref]; exists {
+						v += 1.0 / (60 + float64(rank))
+					}
+					return v
+				}
+				return score(hits[i]) > score(hits[j])
+			})
+			searchMode = "hybrid"
+		} else {
+			filtered := hits[:0]
+			for _, hit := range hits {
+				if lexicalRefs[hit["ref"].(string)] {
+					filtered = append(filtered, hit)
+				}
+			}
+			hits = filtered
+		}
+	}
 	total := len(hits)
 	if len(hits) > limit {
 		hits = hits[:limit]
 	}
-	return map[string]any{"query": query, "hits": hits, "total": total}, nil
+	return map[string]any{"query": query, "search_mode": searchMode, "hits": hits, "total": total}, nil
 }
 
 func (s *Store) DCRCreate(ctx Ctx, title, rationale, proposal string, rawRefs any) (map[string]any, error) {

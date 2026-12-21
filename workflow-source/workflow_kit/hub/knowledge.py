@@ -7,7 +7,7 @@ import json
 import re
 from typing import Any
 
-from workflow_kit.hub import approval_grants
+from workflow_kit.hub import approval_grants, embedding
 from workflow_kit.hub.errors import HubError, forbidden, invalid_field, not_found, version_conflict
 from workflow_kit.hub.store import Ctx, Store, _iso, _json, scan_secrets
 from workflow_kit.hub.wiki import Wiki
@@ -242,6 +242,9 @@ class Knowledge:
             raise invalid_field("query", "검색어가 비었어요")
         words = query.lower().split()
         hits = []
+        lexical_refs: set[str] = set()
+        semantic_refs: set[str] = set()
+        semantic_counts = {"git": 0, "wiki": 0, "dcr": 0, "memory": 0}
         with self.store.read() as conn:
             rows = conn.execute(
                 "SELECT r.*,s.repo_key FROM knowledge_revision r JOIN knowledge_source s ON s.project_id=r.project_id AND s.id=r.source_id WHERE r.project_id=? AND r.revision=(SELECT MAX(r2.revision) FROM knowledge_revision r2 WHERE r2.project_id=r.project_id AND r2.source_id=r.source_id AND r2.path=r.path) ORDER BY r.path",
@@ -249,7 +252,8 @@ class Knowledge:
             ).fetchall()
             for r in rows:
                 hay = f"{r['path']}\n{r['title']}\n{r['body_md']}".lower()
-                if all(w in hay for w in words):
+                lexical = all(w in hay for w in words)
+                if lexical or (embedding.configured() and semantic_counts["git"] < 50):
                     is_adr = bool(_ADR_PATH.search(r["path"])) or "adr_id:" in r["body_md"]
                     adr_status = _ADR_STATUS.search(r["body_md"]) if is_adr else None
                     status = (
@@ -278,13 +282,19 @@ class Knowledge:
                             "excerpt": r["body_md"][:240],
                         }
                     )
+                    if lexical:
+                        lexical_refs.add(hits[-1]["ref"])
+                    if embedding.configured() and semantic_counts["git"] < 50:
+                        semantic_refs.add(hits[-1]["ref"])
+                        semantic_counts["git"] += 1
             wiki = conn.execute(
                 "SELECT path,body_md,version,updated_at FROM wiki_page WHERE project_id=? ORDER BY path",
                 (pid,),
             ).fetchall()
             for r in wiki:
                 hay = f"{r['path']}\n{r['body_md']}".lower()
-                if all(w in hay for w in words):
+                lexical = all(w in hay for w in words)
+                if lexical or (embedding.configured() and semantic_counts["wiki"] < 50):
                     hits.append(
                         {
                             "ref": f"hub-wiki:{r['path']}@{r['version']}",
@@ -302,12 +312,18 @@ class Knowledge:
                             "excerpt": r["body_md"][:240],
                         }
                     )
+                    if lexical:
+                        lexical_refs.add(hits[-1]["ref"])
+                    if embedding.configured() and semantic_counts["wiki"] < 50:
+                        semantic_refs.add(hits[-1]["ref"])
+                        semantic_counts["wiki"] += 1
             for r in conn.execute(
                 "SELECT id,title,rationale,proposal_md,status,version,updated_at FROM decision_change WHERE project_id=? ORDER BY created_at",
                 (pid,),
             ):
                 hay = f"{r['id']}\n{r['title']}\n{r['rationale']}\n{r['proposal_md']}".lower()
-                if all(w in hay for w in words):
+                lexical = all(w in hay for w in words)
+                if lexical or (embedding.configured() and semantic_counts["dcr"] < 50):
                     content = f"{r['rationale']}\n{r['proposal_md']}"
                     hits.append(
                         {
@@ -326,12 +342,18 @@ class Knowledge:
                             "excerpt": content[:240],
                         }
                     )
+                    if lexical:
+                        lexical_refs.add(hits[-1]["ref"])
+                    if embedding.configured() and semantic_counts["dcr"] < 50:
+                        semantic_refs.add(hits[-1]["ref"])
+                        semantic_counts["dcr"] += 1
             for r in conn.execute(
                 "SELECT id,body_json,version,updated_at FROM memory_entry WHERE project_id=? ORDER BY id",
                 (pid,),
             ):
                 hay = f"{r['id']}\n{r['body_json']}".lower()
-                if all(w in hay for w in words):
+                lexical = all(w in hay for w in words)
+                if lexical or (embedding.configured() and semantic_counts["memory"] < 50):
                     hits.append(
                         {
                             "ref": f"hub-memory:{r['id']}@{r['version']}",
@@ -349,7 +371,27 @@ class Knowledge:
                             "excerpt": r["body_json"][:240],
                         }
                     )
-        return {"query": query, "hits": hits[: max(1, min(limit, 100))], "total": len(hits)}
+                    if lexical:
+                        lexical_refs.add(hits[-1]["ref"])
+                    if embedding.configured() and semantic_counts["memory"] < 50:
+                        semantic_refs.add(hits[-1]["ref"])
+                        semantic_counts["memory"] += 1
+        search_mode = "keyword"
+        if embedding.configured() and hits:
+            semantic_hits = [h for h in hits if h["ref"] in semantic_refs]
+            scored = embedding.rank(query, [(h["content_sha256"], f"{h['title']}\n{h['path'] or ''}\n{h['excerpt']}") for h in semantic_hits])
+            scored = [(semantic_hits[index]["ref"], score) for index, (_, score) in enumerate(scored)]
+            if scored:
+                lexical_order = {ref: i for i, ref in enumerate(ref for ref in (h["ref"] for h in hits) if ref in lexical_refs)}
+                semantic_order = {ref: i for i, (ref, _) in enumerate(sorted(scored, key=lambda item: item[1], reverse=True))}
+                hits.sort(key=lambda h: (
+                    (1 / (60 + lexical_order[h["ref"]]) if h["ref"] in lexical_order else 0)
+                    + (1 / (60 + semantic_order[h["ref"]]) if h["ref"] in semantic_order else 0)
+                ), reverse=True)
+                search_mode = "hybrid"
+            else:
+                hits = [h for h in hits if h["ref"] in lexical_refs]
+        return {"query": query, "search_mode": search_mode, "hits": hits[: max(1, min(limit, 100))], "total": len(hits)}
 
     def get(self, ctx: Ctx, ref: str) -> dict[str, Any]:
         _, pid = self._read_identity(ctx)

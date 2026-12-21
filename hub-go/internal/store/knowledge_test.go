@@ -1,6 +1,9 @@
 package store
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"testing"
 	"time"
@@ -57,6 +60,38 @@ func TestKnowledgeAndDCRLifecycle(t *testing.T) {
 	if search["total"] != 1 {
 		t.Fatalf("search=%#v", search)
 	}
+	failing := false
+	embeddingServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if failing {
+			http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		var request embeddingRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+			return
+		}
+		data := make([]embeddingItem, len(request.Input))
+		for i := range request.Input {
+			vector := make([]float64, 384)
+			vector[0] = 1
+			data[i] = embeddingItem{Index: i, Embedding: vector}
+		}
+		_ = json.NewEncoder(w).Encode(embeddingResponse{Data: data})
+	}))
+	defer embeddingServer.Close()
+	t.Setenv("WORKFLOW_HUB_EMBEDDING_URL", embeddingServer.URL)
+	t.Setenv("WORKFLOW_HUB_EMBEDDING_MODEL", "fixture-e5")
+	semantic, err := st.KnowledgeSearch(agentCtx, "unrelated semantic query", 20)
+	if err != nil || semantic["search_mode"] != "hybrid" || semantic["total"] != 2 {
+		t.Fatalf("semantic search=%#v, err=%v", semantic, err)
+	}
+	failing = true
+	fallback, err := st.KnowledgeSearch(agentCtx, "shared baseline", 20)
+	if err != nil || fallback["search_mode"] != "keyword" || fallback["total"] != 1 {
+		t.Fatalf("keyword fallback=%#v, err=%v", fallback, err)
+	}
+	failing = false
 	oldRef := "git:" + repo + ":" + oldPath + "@" + sha
 	dcr, err := st.DCRCreate(agentCtx, "Test Choice", "Current rule is insufficient.", "Adopt the new rule.", []any{oldRef})
 	if err != nil {

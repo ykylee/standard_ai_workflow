@@ -1,10 +1,10 @@
 # 워크플로우 허브 운영 가이드 (2.x · 3.x pilot)
 
-- 문서 목적: 2.0 워크플로우 허브를 설치하고 띄우고 지키는 법 — 사람(허브 관리자)이 읽는다
-- 범위: 설치 · SQLite/PostgreSQL 선택 · 띄우기 · 노출과 공개 주소 · 토큰 · 프로젝트 콜사인 관리 · 프로젝트 셋업 안내 · 지침 · 백업과 복원 · 판 올리기 · 허브 간 이전 · 점검
+- 문서 목적: 2.0 워크플로우 허브와 선택형 메모리 MCP 서비스를 설치하고 띄우고 지키는 법 — 사람(허브 관리자)이 읽는다
+- 범위: 설치 · SQLite/PostgreSQL 선택 · 띄우기 · 노출과 공개 주소 · 지식 임베딩 · 메모리 MCP · 토큰 · 프로젝트 콜사인 관리 · 프로젝트 셋업 안내 · 지침 · 백업과 복원 · 판 올리기 · 허브 간 이전 · 점검
 - 대상 독자: 허브 관리자, 저장소 관리자
 - 상태: beta
-- 최종 수정일: 2026-12-15
+- 최종 수정일: 2026-12-21
 - 관련 문서: [`../workflow-source/core/hub_spec.md`](../workflow-source/core/hub_spec.md) (계약 정본), [`planning/workflow-hub-requirements-2026-11.md`](./planning/workflow-hub-requirements-2026-11.md) (요구 · 실측 §16), [`RELEASE.md`](./RELEASE.md)
 
 허브는 **프로세스 하나와 SQLite 파일 또는 PostgreSQL 데이터베이스 하나**다. SQLite는 기본·테스트 저장소이고,
@@ -79,6 +79,38 @@ Python 허브의 프로젝트 묶음 export/import도 PostgreSQL에서 동작한
 - 화면(`/ui/`)의 링크 · API 호출은 상대 경로라 접두사 프록시(`https://host/hub/`) 뒤에서도 돈다 (R13.4).
   MCP 주소는 `<public-url>/mcp` 다.
 - `GET /healthz` 의 `exposure` (`loopback` / `non-loopback`) 로 지금 노출을 확인한다.
+
+## 3.1 지식 검색 임베딩 (선택)
+
+지식 검색은 기본적으로 현재 키워드 검색을 사용한다. 의미 기반 검색을 켜려면 허브 프로세스에 OpenAI 호환
+임베딩 서버 주소를 설정한다. 모델은 한국어·영어를 지원하는 `exp-models/dragonkue-KoEn-E5-Tiny`를
+기본으로 하며, E5 입력 규칙에 따라 문서에는 `passage:`, 검색어에는 `query:` 접두사를 붙인다.
+
+CPU 환경에서는 Hugging Face Text Embeddings Inference(TEI)가 제공하는 원본 ONNX 모델 서버를 쓴다. 모델 카드는
+llama.cpp GGUF도 제공하지만, 이 환경에서 Q4_K_M·Q8_0 파일을 실행해 보니 한국어와 영어 입력이 대부분 같은
+미등록 토큰 ID로 토큰화되어 검색 순위가 잘못됐다. GGUF 서버가 별도로 정상 토큰화를 보이는지 확인하기 전에는
+TEI 경로를 사용한다. TEI는 모델 카드의 ONNX 모델과 OpenAI 호환 임베딩 API를 제공한다.
+
+```sh
+docker run -d --name workflow-hub-e5 --restart unless-stopped \
+  -p 127.0.0.1:8081:80 -v /var/lib/workflow-hub/e5-cache:/data \
+  ghcr.io/huggingface/text-embeddings-inference:cpu-1.10 \
+  --model-id exp-models/dragonkue-KoEn-E5-Tiny
+```
+
+허브 서비스 환경에는 endpoint의 기본 주소(경로 `/v1/embeddings` 제외)를 설정한다. 모델 ID를 고정하려면 두 번째
+변수도 지정한다.
+
+```sh
+WORKFLOW_HUB_EMBEDDING_URL=http://127.0.0.1:8081
+WORKFLOW_HUB_EMBEDDING_MODEL=exp-models/dragonkue-KoEn-E5-Tiny
+```
+
+설정한 다음 허브 프로세스를 재시작한다. 검색 응답의 `search_mode`가 `hybrid`면 키워드·임베딩 순위를 합친
+결과이고, `keyword`면 임베딩 미설정 또는 호출 실패로 기존 검색만 적용된 것이다. 임베딩 요청은 현재 검색어와
+Git 문서·Wiki·DCR·memory별 최대 50개 후보(전체 최대 200개)에 대한 제목·경로·발췌문을 endpoint로 보낸다. 외부 서비스를 쓰면 이 데이터가
+허브 밖으로 전송되므로 내부망 endpoint 사용을 권장한다. 임베딩은 프로세스 메모리에 endpoint·모델·내용 기준으로
+캐시되며 허브 재시작 때 비워진다.
 
 ## 4. 토큰
 
@@ -359,6 +391,59 @@ python3 -m venv ~/workflow-hub/venv-3x
 - Go와 Python 모두 parity 및 rollback 검증이 끝나기 전까지 운영 DB에 연결하지 않는다. pilot 시에는 각각 독립된 일관된 DB 사본을 쓴다.
 - Go 3.0.0 pre-release는 Windows 경로 DSN 결함이 있어 Windows에서 쓰지 않는다. Go 수정판은 3.0.1 이후 판이다.
   현재 Go/Python pilot은 3.16.2이며, Windows 사내 환경에서는 V3/EDR 정책에 따라 Python 경로를 우선한다.
+
+### 8.2 MCP Memory 서비스 (선택)
+
+[MCP Memory Service](https://github.com/doobidoo/mcp-memory-service)는 허브의 지식 검색과 별도로 동작하는 지속 메모리 MCP 서버다. 설치만으로 허브의 RAG에 자동 연결되지는 않는다. 각 MCP 클라이언트가 `/mcp`에 연결하도록 설정하거나, 별도 통합 작업을 해야 한다. 이 서비스의 데이터베이스와 허브 DB는 분리해서 백업한다.
+
+현재 HomeLab Hub 호스트는 Docker를 사용하므로 MCP Memory Service도 컨테이너로 올린다. upstream v13.3.0 이미지는 Python 런타임·ONNX 임베딩을 포함한다. v12.6.0 이후 인증·권한 수정이 있으므로 버전을 고정하고 보안 공지를 확인한다. 데이터는 별도 호스트 디렉터리에 보존하고 포트는 loopback에만 공개한다.
+
+```sh
+mkdir -p ~/workflow-hub/memory-data/backups
+chmod 700 ~/workflow-hub/memory-data ~/workflow-hub/memory-data/backups
+umask 077
+printf 'MCP_API_KEY=%s\n' "$(openssl rand -hex 32)" > ~/workflow-hub/memory.env
+cat >> ~/workflow-hub/memory.env <<'EOF'
+MCP_MODE=http
+MCP_MEMORY_STORAGE_BACKEND=sqlite_vec
+MCP_MEMORY_SQLITE_PATH=/app/data/sqlite_vec.db
+MCP_MEMORY_BACKUPS_PATH=/app/data/backups
+MCP_MEMORY_SQLITE_PRAGMAS=journal_mode=WAL,busy_timeout=15000,cache_size=20000
+MCP_HTTP_HOST=0.0.0.0
+MCP_HTTP_PORT=8000
+EOF
+chmod 600 ~/workflow-hub/memory.env
+```
+
+API 키는 각 설치마다 생성하고 파일 권한을 유지한다. 비밀값은 셸 기록·저장소·문서에 넣지 않는다. 컨테이너 내부는 `0.0.0.0:8000`을 쓰지만 호스트 포트는 `127.0.0.1:8001`에만 바인딩한다.
+
+```sh
+docker run -d --name mcp-memory-service --restart unless-stopped \
+  --cpus 1.5 --memory 2g \
+  -p 127.0.0.1:8001:8000 \
+  --env-file ~/workflow-hub/memory.env \
+  -v ~/workflow-hub/memory-data:/app/data \
+  doobidoo/mcp-memory-service:13.3.0
+```
+
+컨테이너와 API를 확인한다.
+
+```sh
+docker ps --filter name=mcp-memory-service
+docker logs --tail 50 mcp-memory-service
+curl -fsS http://127.0.0.1:8001/api/health
+```
+
+Hub와 같은 호스트의 MCP 클라이언트는 `http://127.0.0.1:8001/mcp`와 `MCP_API_KEY`로 연결한다. 현재 Hub Go 런타임에는 Memory MCP client가 없으므로 endpoint와 자격 증명을 확인한 다음 별도 통합을 구현해야 한다. 원격 클라이언트에 열어야 하면 loopback bind를 유지하고 TLS 리버스 프록시 또는 VPN 경로와 API key/OAuth 인증을 함께 구성한다. 인증 없는 `0.0.0.0` 공개는 하지 않는다. SQLite-Vec 파일과 백업 디렉터리는 허브 DB 백업과 별도로 정기 백업하고, 업그레이드 전에 스냅샷을 확인한다.
+
+Hub와 같은 E5 임베딩 서버를 공유하려면 `sqlite_vec` 저장소에서만 외부 임베딩을 지원하는 upstream 제한을 지킨다. MCP Memory Service 환경에 다음을 추가할 수 있지만, 기존 메모리 DB에 다른 모델의 벡터가 있으면 모델 변경 전에 재임베딩 계획을 세우고, E5 query/passage 입력 동작과 384차원 호환을 별도 검증한다.
+
+```dotenv
+MCP_EXTERNAL_EMBEDDING_URL=http://127.0.0.1:8081/v1/embeddings
+MCP_EXTERNAL_EMBEDDING_MODEL=exp-models/dragonkue-KoEn-E5-Tiny
+```
+
+참고: upstream [운영 가이드](https://github.com/doobidoo/mcp-memory-service/blob/main/docs/deployment/production-guide.md), [systemd 설치](https://github.com/doobidoo/mcp-memory-service/blob/main/docs/deployment/systemd-service.md), [외부 임베딩 호환성](https://github.com/doobidoo/mcp-memory-service/blob/main/docs/deployment/external-embeddings.md). 업스트림 버전과 설정 이름은 적용 전에 해당 release 문서와 대조한다.
 
 ## 9. 허브 간 프로젝트 이전
 

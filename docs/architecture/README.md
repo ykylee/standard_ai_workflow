@@ -4,7 +4,7 @@
 - 범위: 시스템 구조, 컴포넌트 명세, 설계 결정 기록 (ADR)
 - 대상 독자: 개발자, 설계자, 아키텍처 리뷰어
 - 상태: stable (v0.11.22-beta 기준)
-- 최종 수정일: 2026-08-29
+- 최종 수정일: 2026-12-21
 - 관련 문서: [../PROJECT_PROFILE.md](../PROJECT_PROFILE.md), [../CODE_INDEX.md](../CODE_INDEX.md), [../INSTALLATION_AND_USAGE.md](../INSTALLATION_AND_USAGE.md), [../../workflow-source/core/workflow_agent_topology.md](../../workflow-source/core/workflow_agent_topology.md)
 
 > v0.11.22-beta 기준. ADR 6종 (001~006) + Memora 평가 + 3-layer 컴포넌트 명세 + ADR 백로그 포함. Phase 12 in_progress 본문은 [`../../workflow-source/core/project_status_assessment.md`](../../workflow-source/core/project_status_assessment.md) 참조.
@@ -70,6 +70,7 @@
 - [x] **ADR-005: Memora-inspired Memory Index** (v0.11.22 Phase 1~3d 완료) — [ADR-005](./ADR-005-memora-inspired-memory-index.md). 평가 문서 결론을 정식 결정으로: `memory_index/` 메타데이터 레이어 + retrieval flow 3-tuple + canonical merge 기본 advisory. 3-layer 분리 정합 유지. Phase 1~3d 8 release 완료 (helper + schema + smoke + state.json hook + --merge opt-in + BM25 fallback + dispatcher entry + 3 skill opt-in wiring).
 - [ADR-006: ADR-005 Memory Index Retrospective (Placeholder)](./ADR-006-memory-index-retrospective.md) — v0.11.22 의 8 release 누적 retrospective 자리. 회고 본문은 v0.11.23+ 또는 실 사용 30일 후 작성.
 - [ADR-007: Deprecation 3rd Cycle Candidate Identification (Placeholder)](./ADR-007-deprecation-3rd-cycle-candidates.md) — 1st (v0.9.0) + 2nd (v0.9.3) cycle 모두 v0.10.0 에서 removal 완료. 3rd cycle 의 영향 symbol 후보는 현재 codebase 에 부재 (재스캔 결과 0). 후속 영향 식별 시 본 ADR 의 본문 작성.
+- [ADR-009: Workflow Hub와 MCP Memory Service 연동](./ADR-009-hub-memory-mcp-integration.md) — 외부 메모리 서비스의 project-scoped read-only 검색, provenance, 서비스 장애·secret 경계 설계안 (Proposed; upstream store 격리 계약 확인 후 구현).
 - **컴포넌트 다이어그램** — `workflow-source/`, `ai-workflow/`, `docs/` 3-layer 시각화 (mermaid)
 - **CI smoke** 의 책임 영역 매트릭스 — v0.5.10 baseline 52 + 누적 200+ smoke + mypy-strict.yml workflow (v0.11.11+) + release-time gate (v0.11.12+) + cross-verify advisory (v0.11.13+)
 - **[MCP stdio-sdk Promotion Feasibility Report (v0.11.24)](./v1_0_0_promotion_feasibility_mcp_stdio_sdk.md)** — 정식 승격 feasibility 평가. `Connection closed` 회귀의 가설 root cause 3가지 + promotion roadmap (Phase A/B/C/D) + 권고: v0.11.25+ 별도 cycle 에서 점진 fix, v1.0.0 milestone 진입 시 *optional* (jsonrpc-bridge 만 stable 로 v1.0.0 진입 가능).

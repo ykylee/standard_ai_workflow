@@ -19,6 +19,7 @@ WATCHES = (
     "workflow-source/workflow_kit/*",
 )
 
+import json
 import sys
 import tempfile
 from pathlib import Path
@@ -34,7 +35,9 @@ if str(SOURCE_ROOT) not in sys.path:
 from workflow_kit.common.state.roadmap import (  # noqa: E402
     build_roadmap_state,
     collect_task_wbs_links,
+    generate_roadmap_state,
     resolve_task_goals,
+    state_path,
 )
 
 FAILURES: list[str] = []
@@ -502,6 +505,57 @@ def test_slash_branch_task_reaches_linked_task_ids_and_goals() -> None:
     _record("test_slash_branch_task_reaches_linked_task_ids_and_goals", not problems, "; ".join(problems))
 
 
+def test_depth_two_branch_task_reaches_roadmap_state_json() -> None:
+    """depth-2 브랜치 namespace 의 wbs 링크 task 가 roadmap_state.json linked_task_ids 로 뜬다.
+
+    TASK-2026-09-30-feat-auto-20260930-44d69c3f-002: 한 단계 glob 은
+    `active/feat/auto-20260930-44d69c3f/backlog/tasks/` 아래 task 를 놓쳐
+    wbs 링크·goal coverage·파생 상태가 모두 비었다. 생성된 JSON 파일 자체를 되읽어 고정한다.
+    """
+    problems: list[str] = []
+    task_id = "TASK-2026-09-30-feat-auto-20260930-44d69c3f-002"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        active = root / "ai-workflow" / "memory" / "active"
+        roadmap = active / "roadmap"
+        roadmap.mkdir(parents=True)
+        (active / "PURPOSE.md").write_text(SLASH_PURPOSE, encoding="utf-8")
+        (roadmap / "index.md").write_text(SLASH_ROADMAP_INDEX, encoding="utf-8")
+        (roadmap / "M-022-slash-branch.md").write_text(SLASH_ROADMAP_MILESTONE, encoding="utf-8")
+        task_file = active / "feat" / "auto-20260930-44d69c3f" / "backlog" / "tasks" / f"{task_id}.md"
+        task_file.parent.mkdir(parents=True)
+        task_file.write_text(
+            f"---\nid: {task_id}\nstatus: done\nwbs: M-022/WBS-22.1\n---\n\n# {task_id}\n",
+            encoding="utf-8",
+        )
+
+        links = {link.task_id: link for link in collect_task_wbs_links(root)}
+        if task_id not in links:
+            problems.append("depth-2 task 가 collect_task_wbs_links 에서 누락됐다")
+        elif "feat/auto-20260930-44d69c3f/backlog/tasks/" not in links[task_id].source_path:
+            problems.append(f"source_path 가 depth-2 namespace 가 아니다: {links[task_id].source_path}")
+        if resolve_task_goals(root).goals_by_task.get(task_id) != ["G1"]:
+            problems.append(f"depth-2 task goal 사슬 미해결: {resolve_task_goals(root).goals_by_task.get(task_id)!r}")
+
+        generate_roadmap_state(root)
+        state_file = state_path(root)
+        if not state_file.is_file():
+            problems.append(f"roadmap_state.json 이 생성되지 않았다: {state_file}")
+        else:
+            state = json.loads(state_file.read_text(encoding="utf-8"))
+            m22 = next((m for m in state.get("milestones", []) if m.get("id") == "M-022"), None)
+            leaf = next((n for n in (m22 or {}).get("wbs", []) if n.get("id") == "WBS-22.1"), None)
+            if leaf is None:
+                problems.append("roadmap_state.json 에 M-022/WBS-22.1 이 없다")
+            else:
+                if leaf.get("linked_task_ids") != [task_id]:
+                    problems.append(f"linked_task_ids 가 어긋났다: {leaf.get('linked_task_ids')!r}")
+                if leaf.get("derived_status") != "done":
+                    problems.append(f"depth-2 task done 이 파생에 닿지 않았다: {leaf.get('derived_status')!r}")
+
+    _record("test_depth_two_branch_task_reaches_roadmap_state_json", not problems, "; ".join(problems))
+
+
 def main() -> int:
     cases = [
         test_current_milestone_skips_parallel_background,
@@ -515,6 +569,7 @@ def main() -> int:
         test_goal_source_missing_is_named_as_such,
         test_source_paths_are_posix_on_any_host,
         test_slash_branch_task_reaches_linked_task_ids_and_goals,
+        test_depth_two_branch_task_reaches_roadmap_state_json,
     ]
     for case in cases:
         case()

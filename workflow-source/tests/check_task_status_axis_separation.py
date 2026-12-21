@@ -272,12 +272,7 @@ def test_missing_status_stays_out_of_state_payload() -> None:
 # --- 3. 저장소의 실제 task 파일 (선언과 사실) -----------------------------
 
 
-def test_repository_task_files_have_no_out_of_vocabulary_status() -> None:
-    """실저장소 전수: `status` 가 있으면 반드시 표준 어휘 안이다."""
-    active = REPO_ROOT / "ai-workflow" / "memory" / "active"
-    if not active.exists():
-        print("    (skip: ai-workflow/memory/active 없음 — 배포본)")
-        return
+def _scan_out_of_vocabulary_statuses(active: Path, root: Path) -> tuple[list[str], int]:
     offenders: list[str] = []
     checked = 0
     for task_file in active.glob("**/backlog/tasks/TASK-*.md"):
@@ -291,12 +286,37 @@ def test_repository_task_files_have_no_out_of_vocabulary_status() -> None:
         checked += 1
         match = FRONTMATTER_STATUS_RE.search(fm_match.group(1))
         if match is not None and match.group(1) not in TASK_STATUSES:
-            offenders.append(f"{task_file.relative_to(REPO_ROOT)}: {match.group(1)}")
+            offenders.append(f"{task_file.relative_to(root)}: {match.group(1)}")
+    return offenders, checked
+
+
+def test_repository_task_files_have_no_out_of_vocabulary_status() -> None:
+    """실저장소 전수: `status` 가 있으면 반드시 표준 어휘 안이다."""
+    active = REPO_ROOT / "ai-workflow" / "memory" / "active"
+    if not active.exists():
+        print("    (skip: ai-workflow/memory/active 없음 — 배포본)")
+        return
+    offenders, checked = _scan_out_of_vocabulary_statuses(active, REPO_ROOT)
     assert not offenders, (
         "표준 어휘 밖의 status 를 가진 task 파일이 있다 (진행 상태 축에 출처를 적은 것은 "
         "아닌지 확인할 것 — 출처는 `provenance` 로):\n  " + "\n  ".join(offenders)
     )
     print(f"    (task 파일 {checked}건 검사)")
+
+
+def test_depth_two_branch_task_files_are_scanned() -> None:
+    """depth-2 브랜치 namespace(active/feat/auto-…/)의 task 도 전수 검사에 들어온다."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        active = root / "ai-workflow" / "memory" / "active"
+        clean = active / "main" / "backlog" / "tasks" / "TASK-2026-09-30-main-001.md"
+        bad = active / "feat" / "auto-20260930-44d69c3f" / "backlog" / "tasks" / "TASK-2026-09-30-feat-auto-20260930-44d69c3f-002.md"
+        for path, status in ((clean, "done"), (bad, "recorded")):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"---\nid: {path.stem}\nstatus: {status}\n---\n\n# {path.stem}\n", encoding="utf-8")
+        offenders, checked = _scan_out_of_vocabulary_statuses(active, root)
+        assert checked == 2, f"depth-2 task 가 검사에서 빠졌다: checked={checked}"
+        assert any("TASK-2026-09-30-feat-auto-20260930-44d69c3f-002" in item and "recorded" in item for item in offenders), offenders
 
 
 def main() -> int:
@@ -307,6 +327,7 @@ def main() -> int:
         test_missing_status_is_not_guessed,
         test_missing_status_stays_out_of_state_payload,
         test_repository_task_files_have_no_out_of_vocabulary_status,
+        test_depth_two_branch_task_files_are_scanned,
     ]
     failures: list[tuple[str, str]] = []
     for func in test_funcs:

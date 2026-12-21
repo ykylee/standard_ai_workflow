@@ -260,13 +260,17 @@ def test_legacy_index_layout_still_resolves() -> None:
 # --- 5. self-application -------------------------------------------------
 
 
+def _state_candidates(active: Path) -> list[Path]:
+    return sorted(active.glob("**/state.json"))
+
+
 def test_this_repository_state_json_points_somewhere_real() -> None:
     """이 저장소 자신의 `state.json` 도 같은 계약을 만족한다.
 
-    fixture 만으로는 "호출자가 실제로 그 인자를 넘기는가" 를 재지 못한다. 여기서는
+    fixture 만으로는 "호출자가 실제로 그 인자를 넘기는지" 를 재지 못한다. 여기서는
     **커밋된 산출물**을 본다 — 이 필드가 다시 `null` 로 굳으면 여기서 실패한다.
     """
-    candidates = sorted((REPO_ROOT / "ai-workflow" / "memory" / "active").glob("**/state.json"))
+    candidates = _state_candidates(REPO_ROOT / "ai-workflow" / "memory" / "active")
     if not candidates:
         print("    (skip: branch-scoped state.json 없음)")
         return
@@ -294,6 +298,20 @@ def test_this_repository_state_json_points_somewhere_real() -> None:
         print("    (skip: daily backlog 를 가진 branch state 없음)")
 
 
+def test_depth_two_branch_state_files_are_scanned() -> None:
+    """depth-2 브랜치 namespace(active/feat/auto-…/)의 state.json 도 후보에 들어온다."""
+    with tempfile.TemporaryDirectory() as tmp:
+        active = Path(tmp) / "ai-workflow" / "memory" / "active"
+        shallow = active / "main" / "state.json"
+        deep = active / "feat" / "auto-20260930-44d69c3f" / "state.json"
+        for path in (shallow, deep):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("{}", encoding="utf-8")
+        candidates = _state_candidates(active)
+        rels = sorted(p.relative_to(active).as_posix() for p in candidates)
+        assert rels == ["feat/auto-20260930-44d69c3f/state.json", "main/state.json"], rels
+
+
 def main() -> int:
     test_funcs = [
         test_explicit_latest_backlog_path_is_honored,
@@ -304,6 +322,7 @@ def main() -> int:
         test_completed_task_does_not_become_current_focus,
         test_legacy_index_layout_still_resolves,
         test_this_repository_state_json_points_somewhere_real,
+        test_depth_two_branch_state_files_are_scanned,
     ]
     failures: list[tuple[str, str]] = []
     for func in test_funcs:

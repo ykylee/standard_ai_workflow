@@ -45,6 +45,7 @@ WATCHES = (
 import importlib.util
 import re
 import sys
+import tempfile
 from pathlib import Path
 from types import ModuleType
 
@@ -169,12 +170,7 @@ def test_group_heading_does_not_swallow_entries() -> None:
 # --- 5. 저장소의 실제 산출물 ---------------------------------------------
 
 
-def test_repository_task_bodies_have_no_leaked_heading() -> None:
-    """실저장소 전수: task 본문에 유출된 `###` heading 이 없다."""
-    active = REPO_ROOT / "ai-workflow" / "memory" / "active"
-    if not active.exists():
-        print("    (skip: ai-workflow/memory/active 없음 — 배포본)")
-        return
+def _scan_leaked_headings(active: Path, root: Path) -> tuple[list[str], int]:
     offenders: list[str] = []
     checked = 0
     for task_file in active.glob("**/backlog/tasks/TASK-*.md"):
@@ -187,11 +183,36 @@ def test_repository_task_bodies_have_no_leaked_heading() -> None:
         for lineno, line in enumerate(body.splitlines(), start=1):
             # `##` 는 정상 절 구분(`## 📝 Description` 등). 유출되는 건 `###` 다.
             if line.startswith("### "):
-                offenders.append(f"{task_file.relative_to(REPO_ROOT)} (본문 {lineno}행): {line}")
+                offenders.append(f"{task_file.relative_to(root)} (본문 {lineno}행): {line}")
+    return offenders, checked
+
+
+def test_repository_task_bodies_have_no_leaked_heading() -> None:
+    """실저장소 전수: task 본문에 유출된 `###` heading 이 없다."""
+    active = REPO_ROOT / "ai-workflow" / "memory" / "active"
+    if not active.exists():
+        print("    (skip: ai-workflow/memory/active 없음 — 배포본)")
+        return
+    offenders, checked = _scan_leaked_headings(active, REPO_ROOT)
     assert not offenders, (
         "task 본문에 legacy 구분 heading 이 유출돼 있다:\n  " + "\n  ".join(offenders)
     )
     print(f"    (task 파일 {checked}건 검사)")
+
+
+def test_depth_two_branch_task_body_is_scanned() -> None:
+    """depth-2 브랜치 namespace(active/feat/auto-…/)의 task 본문도 전수 검사에 들어온다."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        active = root / "ai-workflow" / "memory" / "active"
+        clean = active / "main" / "backlog" / "tasks" / "TASK-2026-09-30-main-001.md"
+        bad = active / "feat" / "auto-20260930-44d69c3f" / "backlog" / "tasks" / "TASK-2026-09-30-feat-auto-20260930-44d69c3f-002.md"
+        for path, body in ((clean, "# clean\n"), (bad, "# bad\n\n### Historical archives\n")):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"---\nid: {path.stem}\nstatus: done\n---\n\n{body}", encoding="utf-8")
+        offenders, checked = _scan_leaked_headings(active, root)
+        assert checked == 2, f"depth-2 task 가 검사에서 빠졌다: checked={checked}"
+        assert any("TASK-2026-09-30-feat-auto-20260930-44d69c3f-002" in item for item in offenders), offenders
 
 
 def main() -> int:
@@ -202,6 +223,7 @@ def main() -> int:
         test_source_group_reaches_task_file,
         test_group_heading_does_not_swallow_entries,
         test_repository_task_bodies_have_no_leaked_heading,
+        test_depth_two_branch_task_body_is_scanned,
     ]
     failures: list[tuple[str, str]] = []
     for func in test_funcs:

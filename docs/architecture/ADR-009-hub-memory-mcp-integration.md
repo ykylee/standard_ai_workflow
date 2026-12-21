@@ -5,7 +5,7 @@
 - 대상 독자: Hub 구현자, 운영자, 프로젝트 owner, MCP 통합자.
 - 상태: Proposed — 구현 전 설계 검토 필요. 2026-12-18 HomeLab 런타임 확인: API 스키마 일치, OAuth 미설정.
 - 날짜: 2026-12-17
-- 최종 수정일: 2026-12-18
+- 최종 수정일: 2026-12-21
 - 관련 문서: [`ADR-001-source-state-knowledge-3-layer-separation.md`](./ADR-001-source-state-knowledge-3-layer-separation.md), [`ADR-003-read-only-mcp-default-policy.md`](./ADR-003-read-only-mcp-default-policy.md), [`ADR-008-environment-scoped-hub-mcp-auth.md`](./ADR-008-environment-scoped-hub-mcp-auth.md), [`../../workflow-source/core/hub_knowledge_decisions_spec.md`](../../workflow-source/core/hub_knowledge_decisions_spec.md), [`../HUB_OPERATIONS.md`](../HUB_OPERATIONS.md).
 
 ## 배경

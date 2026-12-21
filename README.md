@@ -5,7 +5,7 @@
 - 대상 독자: 허브 관리자, 허브를 쓰는 저장소 주인, AI 에이전트 설계자, 이 저장소 기여자
 - 상태: beta (2.0 허브 2.0.0 — 계약 보장 전)
 - 최종 수정일: 2026-12-21
-- 버전: v3.16.3 (E5 임베딩 하이브리드 지식 검색 pilot; package: standard-ai-workflow 3.16.3, runtime `__version__` = 3.16.3, latest tag **v3.16.3**. GitHub 안정판 latest 는 **v2.1.0** 유지)
+- 버전: v3.16.4 (지식 relations·검색 필터 · DCR 수명주기 · Wiki ADR 대체 pilot; package: standard-ai-workflow 3.16.4, runtime `__version__` = 3.16.4, latest tag **v3.16.4**. GitHub 안정판 latest 는 **v2.1.0** 유지)
 - 관련 문서: [`docs/HUB_OPERATIONS.md`](./docs/HUB_OPERATIONS.md), [`workflow-source/core/hub_spec.md`](./workflow-source/core/hub_spec.md), [`workflow-source/core/hub_orchestration_spec.md`](./workflow-source/core/hub_orchestration_spec.md), [`docs/INSTALLATION_AND_USAGE.md`](./docs/INSTALLATION_AND_USAGE.md), [`docs/LOCAL_GATE.md`](./docs/LOCAL_GATE.md)
 
 ## 1. 한눈에

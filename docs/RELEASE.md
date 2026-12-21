@@ -3,8 +3,8 @@
 - 문서 목적: Standard AI Workflow 릴리스 절차 (버전 박기 → 빌드 → 스모크 → GitHub Release attach) 를 한 자리에 정리한다.
 - 범위: 채널 정책, 사전 점검, 빌드, 로컬 smoke, GitHub Release 생성, 트러블슈팅, 회귀 표
 - 대상 독자: 저장소 maintainer (`ykylee`), 릴리스 매니저
-- 상태: beta (v3.16.3 기준 pre-release 발행 준비 · HomeLab pilot 운영 중; 절차 자체는 v0.5.7+ 부터 정식 도입된 정책 유지)
-- 현재 package version: 3.16.3 (`workflow-source/pyproject.toml`)
+- 상태: beta (v3.16.4 기준 pre-release 발행 준비 · HomeLab pilot 운영 중; 절차 자체는 v0.5.7+ 부터 정식 도입된 정책 유지)
+- 현재 package version: 3.16.4 (`workflow-source/pyproject.toml`)
 - 최종 수정일: 2026-12-21
 - 관련 문서: [README.md](https://github.com/ykylee/standard_ai_workflow/blob/main/README.md), [./PROJECT_PROFILE.md](./PROJECT_PROFILE.md), [./INSTALLATION_AND_USAGE.md](./INSTALLATION_AND_USAGE.md), [Workflow Kit Roadmap](https://github.com/ykylee/standard_ai_workflow/blob/main/workflow-source/core/workflow_kit_roadmap.md), [workflow-source/releases/](https://github.com/ykylee/standard_ai_workflow/tree/main/workflow-source/releases/)
 
@@ -79,6 +79,7 @@
 - **3.16.1**은 등록 환경의 메타데이터 수정·삭제와 프로젝트 owner 웹 화면의 일회성 pairing 코드 발급을 더한다. 삭제한 환경의 credential 및 프로젝트 grant는 즉시 폐기되며 감사 이력을 보존한다. Python·Go Hub parity를 맞추고 DB 판은 24 그대로다.
 - **3.16.2**는 콜사인 페어링 코드 발급을 프로젝트 개요뿐 아니라 오케스트레이션 화면에서도 사용할 수 있게 한다. 두 화면의 콜사인 목록은 같은 권한 검사를 거치며 DB 판은 24 그대로다.
 - **3.16.3**은 선택형 E5 임베딩 기반 하이브리드 지식 검색을 더한 pilot patch다. `WORKFLOW_HUB_EMBEDDING_URL` 이 설정된 허브에서 `hub_knowledge_search` 가 키워드와 벡터 검색을 함께 쓰며, DB 판은 24 그대로다.
+- **3.16.4**는 지식 검색의 relations·필터와 DCR 수명주기(request_id 멱등 · update · withdraw), Hub Wiki ADR 대체를 완성한 pilot patch다. 이전 Wiki ADR은 새 revision으로 superseded 표시되며, DB 판은 24 그대로다.
 - **같은 날 두 줄을 낼 때 (2.0.0 + 1.30.0)**: 1.x 를 먼저 낸다 — 그때는 원격에 2.x 가 없어 1.30.0 이 잠시 latest 가
   된다. 이어 2.0.0 이 latest 를 가져간다. 순서를 바꾸면 1.30.0 은 처음부터 `--latest=false` 다. 어느 쪽이든 끝 상태는
   같다 — 끝난 뒤 `gh release list` 로 latest 가 2.x 인지 본다.
@@ -570,7 +571,7 @@ gh release edit "v<X>.<Y>.<Z>" --repo "$REPO" --draft=false
 
 - [릴리스 노트 디렉토리](https://github.com/ykylee/standard_ai_workflow/tree/main/workflow-source/releases/)
 - [릴리스 노트 v3.2.0](./../workflow-source/releases/Beta-v3.2.0.md)
-- [현재 릴리스 노트 v3.16.3](./../workflow-source/releases/Beta-v3.16.3.md)
+- [현재 릴리스 노트 v3.16.4](./../workflow-source/releases/Beta-v3.16.4.md)
 - [이전 릴리스 노트 v3.1.0](./../workflow-source/releases/Beta-v3.1.0.md)
 - [Python wheel 릴리스 자산 v3.2.0](https://github.com/ykylee/standard_ai_workflow/releases/tag/v3.2.0)
 - [Maturity Matrix](https://github.com/ykylee/standard_ai_workflow/blob/main/workflow-source/core/maturity_matrix.json)

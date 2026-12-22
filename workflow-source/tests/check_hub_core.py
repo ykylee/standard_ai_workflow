@@ -558,6 +558,95 @@ def case_14_guide_diff() -> None:
     _record("case 14 (지침 차이가 아무것도 숨기지 않는다)", not bad, f"{len(bad)} {bad[:2]!r}")
 
 
+def case_15_input_parity(hub: Hub, db: Path, impl: str, token_owner: str, project_id: str, task_id: str) -> None:
+    """Python · Go 입력 판정이 같다 — hub_orch_message 칸 · JSON UTF-8/NaN · 거대 판 번호 · 계정 비밀번호 (TASK-2026-11-25-claude-plex-009)."""
+
+    def raw_post(path: str, payload: bytes) -> tuple[int, dict[str, Any]]:
+        req = urllib.request.Request(hub.base + path, data=payload, method="POST",
+                                     headers={"content-type": "application/json", "origin": hub.base,
+                                              "authorization": f"Bearer {token_owner}"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                return resp.status, json.loads(resp.read().decode("utf-8") or "{}")
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8")
+            try:
+                return exc.code, json.loads(raw or "{}")
+            except json.JSONDecodeError:
+                return exc.code, {"raw": raw}
+
+    reg_status, _, _ = hub.call("hub_callsign_register", {"project_id": project_id, "callsign": "parity-target", "kind": "agent"},
+                                token_owner)
+    assert reg_status == 200
+    _, started, _ = hub.call("hub_session_start", {"session": {"harness": "codex", "kind": "worker", "delivery": ["wait"]}},
+                             token_owner)
+    sid = started.get("session", {}).get("id", "")
+    declare_status, _, _ = hub.call("hub_orch_declare", {"session": sid}, token_owner)
+    assert declare_status == 200 and sid
+
+    # hub_orch_message — body 는 스키마대로 문자열 · 객체만, 저장 모양도 같다
+    arr_status, arr, _ = hub.call("hub_orch_message", {"session": sid, "to": "parity-target", "body": ["x"]}, token_owner)
+    num_status, num, _ = hub.call("hub_orch_message", {"session": sid, "to": "parity-target", "body": 7}, token_owner)
+    str_status, sent, _ = hub.call("hub_orch_message", {"session": sid, "to": "parity-target", "body": "그대로 저장",
+                                                        "request_id": "parity-str"}, token_owner)
+    obj_status, sent_obj, _ = hub.call("hub_orch_message", {"session": sid, "to": "parity-target", "body": {"title": "제목", "text": "본문"},
+                                                            "request_id": "parity-obj"}, token_owner)
+    stored: dict[str, Any] = {}
+    with sqlite3.connect(db) as c:
+        for key, result in (("str", sent), ("obj", sent_obj)):
+            mid = result.get("message_id", "")
+            row = c.execute("SELECT body_json FROM inbox_message WHERE id=?", (mid,)).fetchone()
+            stored[key] = json.loads(row[0]) if row else None
+    _record(f"case 15a (hub_orch_message 입력 판정 · 저장 모양) [{impl}]",
+            arr_status == 400 and arr.get("error_code") == "invalid_field" and arr.get("message") == "body: [string, object] 이어야 해요"
+            and num_status == 400 and num.get("error_code") == "invalid_field"
+            and str_status == 200 and obj_status == 200
+            and stored == {"str": "그대로 저장", "obj": {"title": "제목", "text": "본문"}},
+            f"arr={arr_status}/{arr.get('message')} num={num_status}/{num.get('error_code')} "
+            f"str={str_status} obj={obj_status} stored={stored}")
+
+    # JSON 입구 — 원문 UTF-8 아닌 비밀번호 · NaN · 짝 없는 서로게이트
+    users = {"bad": f"bad-utf8-{impl}", "sur": f"sur-{impl}", "nan": f"nan-{impl}"}
+    bad_status, bad = raw_post("/api/account/enroll",
+                               b'{"username":"' + users["bad"].encode() + b'","display_name":"B","password":"12345678\xff"}')
+    sur_payload = b'{"username":"' + users["sur"].encode() + b'","display_name":"S","password":"12345678\\ud800"}'
+    sur_status, sur = raw_post("/api/account/enroll", sur_payload)
+    login_status, _ = raw_post("/api/account/login", sur_payload)
+    nan_payload = b'{"username":"' + users["nan"].encode() + b'","display_name":"N","password":NaN}'
+    nan_status, nan = raw_post("/api/account/enroll", nan_payload)
+    tool_nan = b'{"session":"' + sid.encode() + b'","to":"parity-target","body":NaN}'
+    tool_status, tool_body = raw_post("/v1/tools/hub_orch_message", tool_nan)
+    _record(f"case 15b (JSON 입구 — UTF-8 · NaN · 짝 없는 서로게이트) [{impl}]",
+            bad_status == 400 and bad.get("error_code") == "invalid_json"
+            and nan_status == 400 and nan.get("error_code") == "invalid_json"
+            and tool_status == 400 and tool_body.get("error_code") == "invalid_json"
+            and sur_status == 200 and login_status == 200 and sur.get("account", {}).get("username") == users["sur"],
+            f"bad={bad_status}/{bad.get('error_code')} nan={nan_status}/{nan.get('error_code')} "
+            f"tool_nan={tool_status}/{tool_body.get('error_code')} sur={sur_status} login={login_status}")
+
+    # 거대 판 번호 — int64 밖은 양쪽 다 invalid_field (같은 메시지)
+    huge = 999999999999999999999999999
+    doc_status, doc, _ = hub.call("hub_project_doc_put", {"name": "purpose", "body": "x", "expected_version": huge}, token_owner)
+    task_status, task, _ = hub.call("hub_task_update", {"id": task_id, "expected_version": huge, "values": {"title": "x"}},
+                                    token_owner)
+    _record(f"case 15c (거대 판 번호 — int64 밖은 invalid_field) [{impl}]",
+            doc_status == 400 and doc.get("error_code") == "invalid_field" and doc.get("message") == "expected_version: integer 이어야 해요"
+            and task_status == 400 and task.get("error_code") == "invalid_field" and task.get("message") == "expected_version: integer 이어야 해요",
+            f"doc={doc_status}/{doc.get('error_code')}/{doc.get('message')} "
+            f"task={task_status}/{task.get('error_code')}/{task.get('message')}")
+
+    if impl == "python":  # Go 는 store/accounts_test.go — 직접 부른 가입 · 로그인의 UTF-8 아닌 비밀번호
+        from workflow_kit.hub import account_auth
+        accts = account_auth.HubAccounts(Store(db))
+        direct: Any
+        try:
+            accts.enroll("", "lone-direct", "L", "12345678\ud800", _now())
+            direct = "ok"
+        except HubError as exc:
+            direct = (exc.status, exc.code)
+        _record("case 15d (직접 계정 가입 — UTF-8 아닌 비밀번호 400)", direct == (400, "invalid_field"), f"{direct}")
+
+
 def case_4_to_10(tmp: Path, impl: str, cmd_prefix: list[str]) -> None:
     sub = tmp / f"core-{impl}"
     sub.mkdir(parents=True, exist_ok=True)
@@ -694,6 +783,7 @@ def case_4_to_10(tmp: Path, impl: str, cmd_prefix: list[str]) -> None:
         _record(f"case 10 (거두기 — 토큰 무효 · 맡던 task 비움) [{impl}]", ok10, f"rc={rv.returncode} out={out} whoami={r1}")
         case_12_callsign_delete(hub, db, impl, cmd_prefix, pid, tok_a)
         case_13_account_password(hub, db, impl, cmd_prefix)
+        case_15_input_parity(hub, db, impl, tok_a, pid, id1)
     finally:
         err = hub.stop()
         if _failures:

@@ -51,7 +51,7 @@ def stream_events(before: dict[str, Any], after: dict[str, Any]) -> list[dict[st
 
 def method_of(raw: bytes) -> str:
     try:
-        req = json.loads(raw.decode("utf-8"))
+        req = loads_body(raw)
     except (UnicodeDecodeError, json.JSONDecodeError):
         return ""
     method = req.get("method") if isinstance(req, dict) else None

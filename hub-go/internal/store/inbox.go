@@ -70,7 +70,7 @@ func inboxView(m inboxMessage) map[string]any {
 }
 
 // EnqueueMessage adds an inbox item inside the caller's transaction.
-func (s *Store) EnqueueMessage(tx *sql.Tx, ctx Ctx, projectID, toKind, toID, kind string, body map[string]any,
+func (s *Store) EnqueueMessage(tx *sql.Tx, ctx Ctx, projectID, toKind, toID, kind string, body any,
 	fromCallsign, fromSession string, fromOrchestrator bool, refTask string) (string, error) {
 	if (toKind != "session" && toKind != "callsign") || (kind != "assignment" && kind != "note" && kind != "release" && kind != "report" && kind != "approval") {
 		return "", InvalidField("to/kind", "모르는 주소 종류 · 메시지 종류")

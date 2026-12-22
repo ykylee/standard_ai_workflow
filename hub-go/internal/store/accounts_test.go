@@ -154,3 +154,32 @@ func TestAccountEnrollmentLoginAndConfirmationInbox(t *testing.T) {
 		t.Fatalf("left=%d err=%v", left, err)
 	}
 }
+
+func TestAccountCredentialsRejectInvalidUTF8(t *testing.T) {
+	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+	path := filepath.Join(t.TempDir(), "hub.db")
+	if _, err := db.OpenDB(path, now); err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	bad := "12345678\xff"
+	if _, _, _, err := s.AccountEnroll("", "bad-utf8", "B", bad, now); err == nil {
+		t.Fatal("enroll accepted an invalid UTF-8 password")
+	} else if he, ok := AsHubError(err); !ok || he.Status != 400 || he.Code != "invalid_field" {
+		t.Fatalf("enroll err=%v", err)
+	}
+	if _, _, err := s.AccountLogin("owner.one", bad, now); err == nil {
+		t.Fatal("login accepted an invalid UTF-8 password")
+	} else if he, ok := AsHubError(err); !ok || he.Status != 400 || he.Code != "invalid_field" {
+		t.Fatalf("login err=%v", err)
+	}
+	if _, err := s.AccountResetPassword("owner.one", bad, now); err == nil {
+		t.Fatal("reset accepted an invalid UTF-8 password")
+	} else if he, ok := AsHubError(err); !ok || he.Status != 400 || he.Code != "invalid_field" {
+		t.Fatalf("reset err=%v", err)
+	}
+}

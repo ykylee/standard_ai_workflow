@@ -26,9 +26,14 @@ def scrub_surrogates(value: Any) -> Any:
     return value
 
 
+def _reject_constant(value: str) -> Any:
+    """Go encoding/json 이 거절하는 NaN · Infinity 상수를 같은 예외로 거절한다."""
+    raise json.JSONDecodeError(f"NaN · Infinity 는 JSON 이 아니에요: {value}", "", 0)
+
+
 def loads_body(raw: bytes) -> Any:
     """요청 본문 bytes → 값. 실패는 호출자가 받던 예외(UnicodeDecodeError · JSONDecodeError) 그대로."""
-    return scrub_surrogates(json.loads(raw.decode("utf-8")))
+    return scrub_surrogates(json.loads(raw.decode("utf-8"), parse_constant=_reject_constant))
 
 
 # 서로게이트 escape(\uD800–\uDFFF) — 이 꼴이 없는 본문은 손대지 않는다 (대부분의 요청).

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ykylee/standard_ai_workflow/hub-go/internal/judge"
 	"github.com/ykylee/standard_ai_workflow/hub-go/internal/pytext"
@@ -1258,6 +1259,9 @@ func readScreenJSON(r *http.Request) (map[string]any, error) {
 	}
 	if len(raw) > MaxBody {
 		return nil, &store.HubError{Status: http.StatusRequestEntityTooLarge, Code: "payload_too_large", Message: fmt.Sprintf("본문 상한 %d 바이트", MaxBody)}
+	}
+	if !utf8.Valid(raw) {
+		return nil, &store.HubError{Status: http.StatusBadRequest, Code: "invalid_json", Message: "본문이 올바른 JSON이 아니에요"}
 	}
 	if len(pytext.Strip(string(raw))) == 0 {
 		return map[string]any{}, nil

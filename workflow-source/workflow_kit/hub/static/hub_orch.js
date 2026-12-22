@@ -91,9 +91,9 @@ async function viewHarnesses(status = "pending") {
       appState.dirty = false; route();
     };
     const data = report.report || {};
-    return el("article", { class: "card" }, el("h2", {}, `${data.display_name || report.harness_id} · ${report.harness_id}`),
-      el("p", { class: "muted" }, `제보 ${report.id} · 프로젝트 ${report.project_id} · ${report.submitted_by} · ${when(report.submitted_at)}`),
-      el("pre", {}, JSON.stringify(data, null, 2)),
+    return el("article", { class: "card" }, el("h2", { class: "exact" }, reveal(`${data.display_name || report.harness_id} · ${report.harness_id}`)),
+      el("p", { class: "muted" }, reveal(`제보 ${report.id} · 프로젝트 ${report.project_id} · ${report.submitted_by} · `), when(report.submitted_at)),
+      el("pre", { class: "wrap exact" }, reveal(JSON.stringify(data, null, 2))),
       el("label", {}, "사람 담당자 (복수 선택, 최초 등록에 1명 이상 필수)", ownerSelect),
       !people.length ? alertBox("warn", "먼저 사람 명부에 담당자를 등록해야 승인할 수 있어요.") : null,
       el("h3", {}, "셋업 지원 프로필 · mcp-http-json-v1"),
@@ -102,7 +102,8 @@ async function viewHarnesses(status = "pending") {
         el("label", {}, setupConfirmed, "이 경로와 Streamable HTTP JSON 호환을 확인하고 셋업 지원 활성화"))
         : alertBox("warn", "자동 셋업을 승인할 정보가 모자라요 — 제보한 쪽이 다시 보내야 해요. (필요: mcp_transports 에 streamable-http, config_formats 에 mcp-http-json-v1, 후보 경로 목록 두 개)"),
       isPending ? el("label", {}, "검토 메모", note) : null,
-      !isPending ? el("p", { class: "muted" }, `처리 결과: ${report.status === "approved" ? "승인됨" : "거절됨"} · ${report.reviewed_by || "관리자"} · ${when(report.reviewed_at)}${report.decision_note ? ` · 메모: ${report.decision_note}` : ""}`) : null,
+      !isPending ? el("p", { class: "muted" }, `처리 결과: ${report.status === "approved" ? "승인됨" : "거절됨"} · `, reveal(report.reviewed_by || "관리자"), " · ",
+        when(report.reviewed_at), report.decision_note ? [" · 메모: ", el("span", { class: "exact" }, reveal(report.decision_note))] : null) : null,
       isPending ? el("div", { class: "row" }, el("button", { disabled: !people.length, onclick: () => decide("approve") }, "담당자를 지정하고 등록 승인"),
         el("button", { class: "danger", onclick: () => decide("reject") }, "거절"), result) : null);
   });
@@ -291,18 +292,25 @@ const MSG_FIELD = { request_type: "종류", request_id: "요청", dir_alias: "�
 const MSG_VALUE = { spawn: "세션 띄우기", stop: "멈춤", default: "기본", acceptEdits: "편집 자동 허용", plan: "계획만 세움", bypassPermissions: "권한 확인 건너뜀",
   hub_approval_decide: "허브에서 승인", agent_confirmation: "에이전트 확인 요청", session_request: "세션 요청" };
 const msgValue = (v) => typeof v === "string" && MSG_VALUE[v] ? `${MSG_VALUE[v]} (${v})` : v;
+const MSG_TEXT_KEYS = ["title", "text", "question", "summary", "message", "note"];
 function messageBody(body) {
   if (typeof body === "string") return el("div", { class: "exact" }, reveal(body));
-  if (Array.isArray(body)) return el("pre", { class: "wrap exact" }, reveal(JSON.stringify(body)));
-  const b = body || {};
-  const text = ["title", "text", "question", "summary", "message", "note"].map((k) => b[k]).filter((v) => typeof v === "string" && v);
-  const state = typeof b.state === "string" ? b.state : typeof b.decision === "string" ? b.decision : "";
-  // 글 칸이 없는 본문은 이름표 붙은 칸으로 — 값은 그대로(보이지 않는 문자 드러냄), 모르는 이름은 원문 이름으로.
-  const rest = Object.entries(b).filter(([k]) => !["state", "decision"].includes(k));
-  const field = ([k, v]) => el("div", { class: "kv" }, el("span", { class: "muted", title: k }, MSG_FIELD[k] || k),
+  if (body === null || typeof body !== "object" || Array.isArray(body)) return el("pre", { class: "wrap exact" }, reveal(JSON.stringify(body)));
+  const b = body;
+  // 상태 칸은 state · decision 둘 다 보인다 — 모르는 값도 빠뜨리지 않고 드러낸다.
+  const chips = [b.state, b.decision].filter((v) => typeof v === "string" && v).map((v) => chip(v, "planned"));
+  const isChip = (k, v) => (k === "state" || k === "decision") && typeof v === "string" && v;
+  const field = ([k, v]) => el("div", { class: "kv" }, el("span", { class: "muted", title: k }, reveal(MSG_FIELD[k] || k)),
     el("span", { class: "exact" }, reveal(typeof v === "string" ? msgValue(v) : JSON.stringify(v))));
-  return el("div", {}, state ? chip(state, "planned") : null, text.map((v) => el("div", { class: "exact" }, reveal(v))),
-    !text.length && rest.length ? el("div", { class: "kvs" }, rest.map(field)) : null);
+  const texts = [], fields = [];
+  for (const entry of Object.entries(b)) {
+    const [k, v] = entry;
+    if (isChip(k, v)) continue;
+    if (MSG_TEXT_KEYS.includes(k) && typeof v === "string" && v) texts.push(el("div", { class: "exact" }, reveal(v)));
+    else fields.push(field(entry));
+  }
+  return el("div", {}, chips.length ? el("div", { class: "row" }, chips) : null, ...texts,
+    fields.length ? el("div", { class: "kvs" }, fields) : null);
 }
 
 // --- 화면: 오케스트레이션 (M-053 WBS-53.1) -----------------------------------------------

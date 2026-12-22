@@ -2,7 +2,7 @@ import {
   appState, route, adminLink,
   storedToken, storedProjects, storedAdminToken, api, el, when,
   DCR_NAME, statusLabel, PHASE_LABEL, OP_LABEL, viaLabel, chip, alertBox,
-  render, setCrumbs, setWho, errorText, glossary, projectNav,
+  render, setCrumbs, setWho, errorText, glossary, projectNav, reveal,
   tokenForm, accountPanel, registerForm, forgetButton, projectHead,
 } from "./hub_core.js";
 import { callsignSection } from "./hub_orch.js";
@@ -236,11 +236,11 @@ async function viewProject(pid, status, query) {
   // 아무 task 도 '지금 하는 일' 을 적지 않았으면 빈 열을 그리지 않는다
   const hasDoing = tr.status === 200 && tr.data.tasks.some((t) => t.progress_note);
   const rows = tr.status === 200 ? tr.data.tasks.map((t) => el("tr", {},
-    el("td", { class: "t-title" }, el("a", { href: `${base}/t/${encodeURIComponent(t.id)}` }, t.title || t.id),
-      el("span", { class: "t-id" }, t.id), category(t) ? el("span", { class: "t-cat" }, category(t)) : null),
+    el("td", { class: "t-title" }, el("a", { href: `${base}/t/${encodeURIComponent(t.id)}` }, reveal(t.title || t.id)),
+      el("span", { class: "t-id" }, t.id), category(t) ? el("span", { class: "t-cat exact" }, reveal(category(t))) : null),
     el("td", { class: "t-status" }, chip(t.status)),
     el("td", { class: "t-more", "data-label": "맡은 이" }, t.assignee || "—"),
-    hasDoing ? el("td", { class: "t-more" }, t.progress_note ? el("div", { class: "clamp-2", title: t.progress_note }, t.progress_note) : "") : null,
+    hasDoing ? el("td", { class: "t-more" }, t.progress_note ? el("div", { class: "clamp-2 exact", title: t.progress_note }, reveal(t.progress_note)) : "") : null,
     el("td", { class: "t-more nowrap" }, when(t.updated_at)))) : [];
   const facets = tr.data?.facets || {};
   const filterOptions = (key, label, values) => el("label", {}, label,
@@ -280,9 +280,9 @@ async function viewProject(pid, status, query) {
   const pageCount = Math.max(1, Math.ceil(total / pageLimit));
   const cards = tr.status === 200 ? tr.data.tasks.map((t) => el("a", { class: "card task-card", href: `${base}/t/${encodeURIComponent(t.id)}` },
     el("div", { class: "row" }, chip(t.status), chip(t.priority, "planned"), el("span", { class: "mono muted" }, t.id)),
-    el("h3", {}, t.title),
-    el("p", { class: "muted" }, t.wbs || "로드맵 미지정", " · ", category(t) || "분류 없음"),
-    t.progress_note ? el("p", {}, t.progress_note) : null,
+    el("h3", { class: "exact" }, reveal(t.title)),
+    el("p", { class: "muted" }, t.wbs || "로드맵 미지정", " · ", category(t) ? el("span", { class: "exact" }, reveal(category(t))) : "분류 없음"),
+    t.progress_note ? el("p", { class: "exact" }, reveal(t.progress_note)) : null,
     el("div", { class: "muted" }, `맡은 이 ${t.assignee || "—"} · `, when(t.updated_at)))) : [];
   const listView = viewMode === "card"
     ? cards.length ? el("div", { class: "grid task-cards" }, cards) : el("p", { class: "muted" }, nowMode ? "지금 막히거나 진행 중인 task 가 없어요 — '전체' 탭에서 모두 볼 수 있어요." : "조건에 맞는 task 가 없어요.")
@@ -330,7 +330,7 @@ function renderWbsNode(base, node, titles, milestoneId) {
   const linked = node.linked_task_ids || [];
   const taskList = (ids) => el("ul", { class: "wbs-tasks" }, ids.map((tid) => {
     const t = titles.get(tid);
-    return el("li", {}, t ? chip(t.status) : null, " ", el("a", { href: `${base}/t/${encodeURIComponent(tid)}`, title: tid }, t ? t.title : tid));
+    return el("li", {}, t ? chip(t.status) : null, " ", el("a", { href: `${base}/t/${encodeURIComponent(tid)}`, title: tid }, t ? reveal(t.title) : tid));
   }));
   // 완료 task 링크는 운영 마일스톤에서 수십 개가 펼쳐진다 — 완료한 것만 접고 열린 것은 그대로 보인다.
   const isDone = (tid) => (titles.get(tid) || {}).status === "done";
@@ -516,22 +516,22 @@ function renderPlanSection(pid, tid, plan, principal, planMd, onDone) {
           type: "radio", name: `dec_${d.id}`, value: v,
           onchange: () => { openedBox.checked = true; appState.dirty = true; },
         });
-        return el("label", { class: "option" }, inp, el("span", { class: "opt-value" }, v),
-          el("span", {}, label), v === d.default ? chip("기본값", "planned") : null);
+        return el("label", { class: "option" }, inp, el("span", { class: "opt-value exact" }, reveal(v)),
+          el("span", { class: "exact" }, reveal(label)), v === d.default ? chip("기본값", "planned") : null);
       });
       inputs[d.id] = { radios, openedBox, defaultVal: d.default };
       const det = el("details", { class: "decision open", "data-decision": d.id, open: true },
-        el("summary", {}, el("span", { class: "row" }, el("strong", {}, `${d.id} [${d.claim_id}]`), decisionState(d, true), d.question)),
+        el("summary", {}, el("span", { class: "row" }, el("strong", {}, `${d.id} [${d.claim_id}]`), decisionState(d, true), el("span", { class: "exact" }, reveal(d.question)))),
         el("div", { class: "claim-body" },
           el("div", { class: "options" }, radios),
-          el("label", { class: "muted" }, openedBox, `선택지를 확인했어요 — 고르지 않으면 기본값(${d.default})으로 답해요`)));
+          el("label", { class: "muted" }, openedBox, "선택지를 확인했어요 — 고르지 않으면 기본값(", reveal(d.default), ")으로 답해요")));
       openedBox.addEventListener("change", () => { appState.dirty = true; });
       return det;
     }
     return el("div", { class: "decision" + (isOpen ? " open" : "") },
       el("div", { class: "row" }, el("strong", {}, `${d.id} [${d.claim_id}]`), decisionState(d, isOpen)),
-      el("div", {}, d.question),
-      el("div", { class: "muted" }, `기본값 ${d.default} · 선택지 ${d.options.map((o) => `${o[0]} (${o[1]})`).join(" · ")}`));
+      el("div", { class: "exact" }, reveal(d.question)),
+      el("div", { class: "muted exact" }, reveal(`기본값 ${d.default} · 선택지 ${d.options.map((o) => `${o[0]} (${o[1]})`).join(" · ")}`)));
   }
 
   const byClaim = new Map();
@@ -549,7 +549,7 @@ function renderPlanSection(pid, tid, plan, principal, planMd, onDone) {
   const treeNodes = plan.claims.map((c) => {
     const ds = byClaim.get(c.id) || [];
     return el("details", { class: "claim", open: true },
-      el("summary", {}, `${c.id} — ${c.text}`),
+      el("summary", {}, `${c.id} — `, reveal(c.text)),
       ds.length ? el("div", { class: "claim-body" }, ds.map(decisionBlock))
         : el("div", { class: "claim-body muted" }, "이 주장에 연결된 결정 없음"));
   });
@@ -567,7 +567,7 @@ function renderPlanSection(pid, tid, plan, principal, planMd, onDone) {
     : "결정에 답하려면 허브 계정으로 로그인하거나, 이 프로젝트의 승인된 사람 콜사인 토큰을 이 브라우저에 넣어 주세요.");
 
   const treeEl = treeNodes.length ? el("div", { class: "tree" }, treeNodes) : null;
-  const planRaw = el("details", {}, el("summary", {}, "계획 원문"), el("pre", {}, planMd || "(없음)"));
+  const planRaw = el("details", {}, el("summary", {}, "계획 원문"), el("pre", { class: "wrap exact" }, reveal(planMd || "(없음)")));
 
   if (!interactive) {
     return el("section", { class: "card" },
@@ -623,7 +623,7 @@ function eventRows(events, withTarget) {
     el("td", { class: "t-more", "data-label": "누가" }, e.callsign || "—"),
     el("td", { class: "t-more muted", "data-label": `#${e.seq} ·`, title: e.via }, viaLabel(e.via)),
     el("td", { class: "t-more" }, (e.before !== null || e.after !== null)
-      ? el("details", {}, el("summary", {}, "바뀐 값"), el("pre", {}, JSON.stringify({ before: e.before, after: e.after }, null, 1)))
+      ? el("details", {}, el("summary", {}, "바뀐 값"), el("pre", { class: "wrap exact" }, reveal(JSON.stringify({ before: e.before, after: e.after }, null, 1))))
       : "")));
 }
 const eventHead = (withTarget) => el("thead", {}, el("tr", {},
@@ -641,24 +641,24 @@ async function viewTask(pid, tid, flash) {
   setWho(principal);
   const { task, plan, events } = r.data;
   const f = task.fields || {};
-  const list = (xs) => (xs && xs.length ? el("ul", {}, xs.map((x) => el("li", {}, x))) : el("span", { class: "muted" }, "—"));
+  const list = (xs) => (xs && xs.length ? el("ul", {}, xs.map((x) => el("li", {}, el("span", { class: "exact" }, reveal(typeof x === "string" ? x : JSON.stringify(x)))))) : el("span", { class: "muted" }, "—"));
   render(
     flash ? alertBox("ok", flash) : null,
     el("section", { class: "card" },
-      el("h1", {}, task.title),
+      el("h1", { class: "exact" }, reveal(task.title)),
       projectNav(pid, "tasks"),
       el("div", { class: "row" }, chip(task.status), chip(task.priority, "planned"), el("span", { class: "muted" }, `맡은 이 ${task.assignee || "—"}`),
         task.wbs ? el("span", { class: "mono muted" }, task.wbs) : null, el("span", { class: "mono muted" }, `${task.id} · v${task.version}`)),
-      task.progress_note ? el("p", {}, el("strong", {}, "지금 하는 일 "), task.progress_note, task.progress_at ? el("span", { class: "muted" }, " · ", when(task.progress_at)) : null) : null,
-      task.description ? el("p", {}, task.description) : null,
-      f.category ? el("p", { class: "muted" }, "분류 ", [f.category.level_1, f.category.level_2, f.category.level_3].join(" / ")) : null,
+      task.progress_note ? el("p", {}, el("strong", {}, "지금 하는 일 "), el("span", { class: "exact" }, reveal(task.progress_note)), task.progress_at ? el("span", { class: "muted" }, " · ", when(task.progress_at)) : null) : null,
+      task.description ? el("p", { class: "exact" }, reveal(task.description)) : null,
+      f.category ? el("p", { class: "muted" }, "분류 ", el("span", { class: "exact" }, reveal([f.category.level_1, f.category.level_2, f.category.level_3].join(" / ")))) : null,
       f.tests?.length ? el("div", {}, el("h2", {}, "테스트 · 최근 실행"), el("ul", {}, f.tests.map((test) => {
         const run = test.runs?.at(-1);
-        return el("li", {}, `${test.name}${test.required ? " (필수)" : " (선택)"}: ${run?.status || "미실행"}${run?.summary ? ` — ${run.summary}` : ""}`);
+        return el("li", {}, el("span", { class: "exact" }, reveal(test.name)), test.required ? " (필수)" : " (선택)", `: ${run?.status || "미실행"}`, run?.summary ? [" — ", el("span", { class: "exact" }, reveal(run.summary))] : "");
       }))) : null,
       el("h2", {}, "완료 기준"), list(f.done_criteria),
-      f.result ? el("div", {}, el("h2", {}, "결과"), el("p", {}, f.result)) : null,
-      f.validation_result ? el("div", {}, el("h2", {}, "검증 결과"), el("p", {}, f.validation_result)) : null,
+      f.result ? el("div", {}, el("h2", {}, "결과"), el("p", { class: "exact" }, reveal(f.result))) : null,
+      f.validation_result ? el("div", {}, el("h2", {}, "검증 결과"), el("p", { class: "exact" }, reveal(f.validation_result))) : null,
       task.commits && task.commits.length ? el("div", {}, el("h2", {}, "커밋"), list(task.commits.map((c) => `${c.sha} ${c.branch || ""} (${c.added_by})`))) : null),
     renderPlanSection(pid, tid, plan, principal, task.plan_md, (m) => viewTask(pid, tid, m)),
     el("section", { class: "card" }, el("h2", {}, "이력"),

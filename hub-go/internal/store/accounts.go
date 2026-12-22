@@ -82,6 +82,15 @@ func (s *Store) AccountEnroll(token, username, displayName, password string, now
 			return "", HubAccount{}, nil, Forbidden("토큰을 넣으려면 승인된 사람 콜사인 토큰이어야 해요")
 		}
 	}
+	if !utf8.ValidString(username) {
+		return "", HubAccount{}, nil, InvalidField("username", "올바른 UTF-8 문자열이어야 해요")
+	}
+	if !utf8.ValidString(displayName) {
+		return "", HubAccount{}, nil, InvalidField("display_name", "올바른 UTF-8 문자열이어야 해요")
+	}
+	if !utf8.ValidString(password) {
+		return "", HubAccount{}, nil, InvalidField("password", "올바른 UTF-8 문자열이어야 해요")
+	}
 	username = strings.ToLower(pytext.Strip(username))
 	displayName = pytext.Strip(displayName)
 	if !accountNamePattern.MatchString(username) {
@@ -212,8 +221,14 @@ func (s *Store) AccountJoin(accountID, project, callsign string, now time.Time) 
 
 // AccountResetPassword is the operator path (hub admin): it ends every login session and clears the login lock.
 func (s *Store) AccountResetPassword(username, password string, now time.Time) (map[string]any, error) {
+	if !utf8.ValidString(username) {
+		return nil, InvalidField("username", "올바른 UTF-8 문자열이어야 해요")
+	}
+	if !utf8.ValidString(password) {
+		return nil, InvalidField("password", "올바른 UTF-8 문자열이어야 해요")
+	}
 	username = strings.ToLower(pytext.Strip(username))
-	if n := len([]rune(password)); n < 8 || n > 256 || !utf8.ValidString(password) {
+	if n := len([]rune(password)); n < 8 || n > 256 {
 		return nil, InvalidField("password", "8~256자")
 	}
 	encoded, err := accountPasswordHash(password)
@@ -304,6 +319,12 @@ func (s *Store) AccountSetAdmin(username string, admin bool, now time.Time, acto
 }
 
 func (s *Store) AccountLogin(username, password string, now time.Time) (string, HubAccount, error) {
+	if !utf8.ValidString(username) {
+		return "", HubAccount{}, InvalidField("username", "올바른 UTF-8 문자열이어야 해요")
+	}
+	if !utf8.ValidString(password) {
+		return "", HubAccount{}, InvalidField("password", "올바른 UTF-8 문자열이어야 해요")
+	}
 	username = strings.ToLower(pytext.Strip(username))
 	usernameHash := HashToken(username)
 	var account HubAccount

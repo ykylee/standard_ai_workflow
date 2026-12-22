@@ -435,12 +435,10 @@ func (s *Store) OrchMessage(ctx Ctx, session, to, kind string, body any, request
 	if kind != "note" && kind != "release" {
 		return nil, InvalidField("kind", "note · release 중 하나 (배정은 hub_orch_assign)")
 	}
-	var b map[string]any
-	switch v := body.(type) {
-	case map[string]any:
-		b = v
-	case string:
-		b = map[string]any{"text": v}
+	var b any
+	switch body.(type) {
+	case map[string]any, string:
+		b = body
 	default:
 		return nil, InvalidField("body", "문자열 또는 객체")
 	}

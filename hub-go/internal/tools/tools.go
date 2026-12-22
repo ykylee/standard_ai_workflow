@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ykylee/standard_ai_workflow/hub-go/internal/store"
 )
@@ -34,6 +35,9 @@ var taskValueKeys = []string{
 
 // DecodeJSONValue decodes JSON bytes preserving exact distinction between integers and floats.
 func DecodeJSONValue(raw []byte) (any, error) {
+	if !utf8.Valid(raw) {
+		return nil, fmt.Errorf("UTF-8 이 아니에요")
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var val any

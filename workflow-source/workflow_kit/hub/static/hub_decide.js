@@ -72,8 +72,8 @@ async function viewDecisions(pid, focus) {
     const d = r.data;
     return decisionCard("dcr", d.id, `${d.author} — ${d.title}`,
       [`${d.version}판 · `, el("a", { href: `${base}/dcr/${encodeURIComponent(d.id)}` }, "감사 기록까지 보기")],
-      [el("h4", {}, "근거"), el("pre", { class: "wiki dq-ask" }, d.rationale),
-        el("details", {}, el("summary", {}, "제안 본문"), el("pre", { class: "wiki" }, d.proposal_md))],
+      [el("h4", {}, "근거"), el("pre", { class: "wiki dq-ask exact" }, reveal(d.rationale)),
+        el("details", {}, el("summary", {}, "제안 본문"), el("pre", { class: "wiki exact" }, reveal(d.proposal_md)))],
       canManage ? decisionForm({ required: true, name: d.id, onDecide: dcrDecide(pid, d, token),
         hint: "승인하면 결정 기록(ADR)이 허브 위키 decisions/ 에 바로 남고, 거절해도 근거가 감사 기록에 남아요." }) : ownerOnly());
   }) : dcrs;
@@ -429,7 +429,7 @@ async function viewGuide(pid) {
       el("div", { class: "row muted" }, "지금 판 ", el("span", { class: "mono" }, g.guide_version), `· 열린 제안 ${open.length}`),
       el("p", { class: "muted" }, g.can_decide ? "승인된 사람 콜사인이라 고치면 바로 새 판이 되고, 열린 제안을 승인하거나 거절할 수 있어요."
         : "에이전트나 아직 승인받지 않은 사람 콜사인이 고치면 제안으로 남아요."),
-      el("details", {}, el("summary", {}, "지금 본문"), el("pre", {}, g.body || "(비어 있어요 — 표준 규칙만 적용돼요)")),
+      el("details", {}, el("summary", {}, "지금 본문"), el("pre", { class: "wrap exact" }, reveal(g.body || "(비어 있어요 — 표준 규칙만 적용돼요)"))),
       el("h2", {}, "고치기"), editor),
     el("section", { class: "card" }, el("h2", {}, "제안"),
       g.proposals.length ? g.proposals.map((x) => proposalCard(pid, x, g.can_decide)) : el("p", { class: "muted" }, "제안이 없어요.")),
@@ -465,7 +465,7 @@ async function viewDcrs(pid, id) {
     }
     body = el("div", {},
       el("div", { class: "row" }, dcrChip(d.status), el("span", { class: "muted" }, `제안 ${d.author} · ${d.version}판`), el("span", { class: "mono muted" }, d.id)),
-      el("h2", {}, "근거"), el("pre", { class: "wiki" }, d.rationale), el("h2", {}, "제안"), el("pre", { class: "wiki" }, d.proposal_md),
+      el("h2", {}, "근거"), el("pre", { class: "wiki exact" }, reveal(d.rationale)), el("h2", {}, "제안"), el("pre", { class: "wiki exact" }, reveal(d.proposal_md)),
       decideBox,
       el("h2", {}, "감사 기록"), el("ul", {}, d.timeline.map((e) => el("li", {}, when(e.at), ` · ${e.actor} · ${OP_LABEL[e.op] ? `${OP_LABEL[e.op]} (${e.op})` : e.op}`))),
       d.adr_path ? el("p", {}, "확정된 ADR ", el("span", { class: "mono" }, d.adr_path)) : null);
@@ -473,7 +473,7 @@ async function viewDcrs(pid, id) {
     const order = { open: 0, accepted: 1, rejected: 2 };
     const list = r.data.dcrs.slice().sort((x, y) => (order[x.status] ?? 3) - (order[y.status] ?? 3));
     body = list.length ? el("ul", { class: "hits" }, list.map((d) => el("li", {}, dcrChip(d.status), " ",
-      el("a", { href: `${base}/dcr/${encodeURIComponent(d.id)}` }, d.title), el("span", { class: "muted" }, ` · 제안 ${d.author}`),
+      el("a", { href: `${base}/dcr/${encodeURIComponent(d.id)}`, class: "exact" }, reveal(d.title)), el("span", { class: "muted" }, ` · 제안 ${d.author}`),
       d.status === "open" && canDecide ? el("span", { class: "muted" }, " · 내가 승인 · 거절할 수 있어요") : null)))
       : el("p", { class: "muted" }, `등록된 ${DCR_NAME} 이 없어요.`);
   }

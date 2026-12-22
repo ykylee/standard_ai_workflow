@@ -17,6 +17,15 @@ SIGNUPS_PER_HOUR = 30
 PBKDF2_ROUNDS = 310_000
 
 
+def _valid_text(field: str, value: str) -> str:
+    """홀로 선 서로게이트처럼 UTF-8 로 적을 수 없는 글자를 400 으로 거절한다 — 해시 전에 막아 500 을 내지 않는다."""
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise invalid_field(field, "올바른 UTF-8 문자열이어야 해요") from exc
+    return value
+
+
 def _password_hash(password: str) -> str:
     salt = secrets.token_bytes(16)
     digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, PBKDF2_ROUNDS)
@@ -46,6 +55,8 @@ class HubAccounts:
     def enroll(self, token: str, username: str, display_name: str, password: str, now: datetime) -> tuple[str, dict[str, Any]]:
         if not all(isinstance(value, str) for value in (username, display_name, password)):
             raise invalid_field("account", "계정 이름·표시 이름·비밀번호는 문자열이어야 해요")
+        for field_name, value in (("username", username), ("display_name", display_name), ("password", password)):
+            _valid_text(field_name, value)
         # 토큰 없이 가입할 수 있다 — 가입만으로는 어떤 프로젝트도 열리지 않는다 (연결은 토큰이나 참여 뒤 소유자 승인).
         principal = self.store.authenticate(token, now) if token else None
         if token and (not principal or principal.kind != "callsign" or principal.callsign_kind != "human" or not principal.human_approved):
@@ -119,6 +130,8 @@ class HubAccounts:
     def login(self, username: str, password: str, now: datetime) -> tuple[str, dict[str, Any]]:
         if not isinstance(username, str) or not isinstance(password, str):
             raise unauthorized("계정 이름 또는 비밀번호가 맞지 않아요")
+        _valid_text("username", username)
+        _valid_text("password", password)
         username = username.strip().lower()
         uname_hash = hashlib.sha256(username.encode()).hexdigest()
         denied = False
@@ -168,6 +181,10 @@ class HubAccounts:
 
     def reset_password(self, username: str, password: str, now: datetime) -> dict[str, Any]:
         """운영자(서버의 ``hub admin``)가 비밀번호를 새로 정한다 — 로그인 세션 전부와 로그인 잠금을 푼다."""
+        if not isinstance(username, str) or not isinstance(password, str):
+            raise invalid_field("account", "계정 이름과 비밀번호는 문자열이어야 해요")
+        _valid_text("username", username)
+        _valid_text("password", password)
         username = username.strip().lower()
         if len(password) < 8 or len(password) > 256:
             raise invalid_field("password", "8~256자")

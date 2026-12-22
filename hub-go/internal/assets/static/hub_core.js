@@ -107,7 +107,7 @@ const OP_LABEL = { create: "만듦", update: "고침", claim: "맡음", release:
 const viaLabel = (v) => VIA_LABEL[v] || v;
 const chip = (text, cls) => STATUS_LABEL[text]
   ? el("span", { class: "chip " + (cls || text), title: text }, STATUS_LABEL[text])
-  : el("span", { class: "chip " + (cls || text) }, text);
+  : el("span", { class: "chip " + (cls || text) }, reveal(text));
 const alertBox = (kind, text, ...extra) => el("div", { class: "alert " + kind, role: kind === "bad" ? "alert" : "status" }, text, ...extra);
 // 사람이 승인 · 거절하는 자리는 모두 같은 모양이다 — 꼬리표 달린 메모 칸 · 그 아래 설명 · 승인 / 거절 · 결과 자리.
 // onDecide(decision, memoText, msg, memo) — 화면마다 보내는 곳만 다르다.

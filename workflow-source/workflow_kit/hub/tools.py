@@ -70,6 +70,24 @@ class ToolSpec:
 
 _PY_TYPES: dict[str, tuple[type, ...]] = {"string": (str,), "integer": (int,), "object": (dict,), "array": (list,),
                                          "boolean": (bool,)}
+_INT64_MIN, _INT64_MAX = -(2 ** 63), 2 ** 63 - 1
+
+
+def _matches_type(value: Any, want: str) -> bool:
+    types = _PY_TYPES.get(want)
+    if not types:
+        return True
+    if not isinstance(value, types):
+        return False
+    if want == "integer":
+        return not isinstance(value, bool) and _INT64_MIN <= value <= _INT64_MAX
+    return True
+
+
+def _want_label(want: Any) -> str:
+    if isinstance(want, list):
+        return "[" + ", ".join(str(option) for option in want) + "]"
+    return str(want)
 
 
 def validate_args(spec: ToolSpec, args: dict[str, Any]) -> dict[str, Any]:
@@ -88,8 +106,10 @@ def validate_args(spec: ToolSpec, args: dict[str, Any]) -> dict[str, Any]:
         if value is None or name == "contract":
             continue
         want = props[name].get("type")
-        types = _PY_TYPES.get(str(want))
-        if types and (not isinstance(value, types) or (want == "integer" and isinstance(value, bool))):
+        if isinstance(want, list):
+            if not any(_matches_type(value, str(option)) for option in want):
+                raise invalid_field(name, f"{_want_label(want)} 이어야 해요")
+        elif isinstance(want, str) and want in _PY_TYPES and not _matches_type(value, want):
             raise invalid_field(name, f"{want} 이어야 해요")
     contract = args.get("contract")
     if contract is not None and contract != "hub/1":

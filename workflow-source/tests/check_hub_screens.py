@@ -255,6 +255,33 @@ def seed(hub: Hub, db: Path, impl: str) -> dict[str, str]:
         must("hub_task_close", {"id": t["id"], "expected_version": t["version"], "validation_result": "확인"}, owner)
     t_open = must("hub_task_create", {"title": "남은 화면 작업", "wbs": "M-002/WBS-4.1", "fields": {"done_criteria": ["끝"]}}, owner)["task"]
     must("hub_task_claim", {"id": t_open["id"]}, owner)
+    # 보이지 않는 문자를 드러내는지 — task 화면 · 하네스 제보 화면 (TASK-2026-11-25-claude-plex-009)
+    hidden_task = must("hub_task_create", {"title": "숨은 제목\u202e 제목", "wbs": "exempt", "wbs_exempt_reason": "화면 검사 fixture",
+        "description": "설명 \u2066문장",
+        "fields": {"done_criteria": ["기준 \u200b하나"], "result": "결과 \u2069값",
+                   "category": {"level_1": "분류1\u202e", "level_2": "분류2", "level_3": "분류3"},
+                   "tests": [{"id": "hidden-1", "name": "테스트\u2066이름", "required": True,
+                              "runs": [{"status": "passed", "summary": "요약\u200b값"}]}]}}, owner)["task"]
+    must("hub_task_claim", {"id": hidden_task["id"]}, owner)
+    must("hub_task_progress", {"id": hidden_task["id"], "note": "진척 \u202e메모"}, owner)
+    hidden_task = must("hub_task_get", {"id": hidden_task["id"]}, owner)["task"]
+    must("hub_task_close", {"id": hidden_task["id"], "expected_version": hidden_task["version"], "validation_result": "검증 \u200d값"}, owner)
+    report_common = {"platforms": ["linux"], "mcp_transports": ["streamable-http"], "config_formats": ["mcp-http-json-v1"],
+                     "entry_file_candidates": ["AGENTS.md"], "mcp_config_candidates": ["harness-mcp.json"],
+                     "documentation_url": "https://example.com/docs"}
+    with sqlite3.connect(db) as c:
+        c.execute("INSERT INTO harness_report(id,project_id,harness_id,report_json,submitted_by,submitted_at,status) "
+                  "VALUES (?,?,?,?,?,?,'pending')",
+                  ("HR-111111111111", pid, "hidden-pending",
+                   json.dumps({**report_common, "harness_id": "hidden-pending", "display_name": "Hidden Harness\u202e",
+                               "version": "1.0\u200d", "notes": "제보 메모\u2066"}, ensure_ascii=False),
+                   "bot-a", "2026-11-25T00:00:00+00:00"))
+        c.execute("INSERT INTO harness_report(id,project_id,harness_id,report_json,submitted_by,submitted_at,status,reviewed_by,reviewed_at,decision_note) "
+                  "VALUES (?,?,?,?,?,?,'rejected',?,?,?)",
+                  ("HR-222222222222", pid, "hidden-rejected",
+                   json.dumps({**report_common, "harness_id": "hidden-rejected", "display_name": "Hidden Reject\u200b",
+                               "version": "", "notes": "거절 대상"}, ensure_ascii=False),
+                   "bot-a", "2026-11-25T00:01:00+00:00", "admin", "2026-11-25T00:02:00+00:00", "거절 메모\u200b"))
     must("hub_approval_request", {"session": sw, "title": "배포 전 확인", "question": "3.9.0 을 홈랩 허브에 배포해도 될까요?"}, bot)
     must("hub_project_doc_put", {"name": "purpose", "body": DOC_OLD, "expected_version": 0}, owner)
     must("hub_project_doc_put", {"name": "profile", "body": "옛 프로필\n", "expected_version": 0}, owner)
@@ -278,7 +305,9 @@ def seed(hub: Hub, db: Path, impl: str) -> dict[str, str]:
         must("hub_orch_request_session", {"session": so, "host_id": host, "dir_alias": alias, "harness": "fake", "prompt": "지\u202e시  두칸\ufffc"}, owner)
     must("hub_orch_assign", {"session": so, "task_id": tid, "to_session": sw}, owner)
     with sqlite3.connect(db) as c:
-        for n, body in (("a", {"title": "새 배정 알림", "text": "배정한 task 를 확인해 주세요\u200b"}), ("b", "문자열 본문\u2066")):
+        for n, body in (("a", {"title": "새 배정 알림", "text": "배정한 task 를 확인해 주세요\u200b",
+                              "state": "planned\u202e", "decision": "go\u2069", "extra": "추가\u200d"}),
+                        ("b", "문자열 본문\u2066")):
             c.execute("INSERT INTO inbox_message (project_id,id,to_kind,to_id,from_callsign,from_session,from_orchestrator,kind,body_json,ref_task,state,"
                       "delivered_via,delivered_at,created_at) VALUES (?,?,'session',?,'owner-a',?,1,'note',?,?,'unacknowledged','piggyback',?,?)",
                       (pid, f"MSG-20261122-{n * 12}", sw, so, json.dumps(body, ensure_ascii=False), tid, "2026-11-22T00:00:00+00:00", "2026-11-22T00:00:00+00:00"))
@@ -294,7 +323,8 @@ def seed(hub: Hub, db: Path, impl: str) -> dict[str, str]:
     found = must("hub_knowledge_search", {"query": "온보딩"}, owner)
     ref = next((str(x.get("ref")) for x in found.get("results") or found.get("hits") or []), "")
     from urllib.parse import quote
-    return {"owner": owner, "bot": bot, "pid": pid, "tid": tid, "ref": quote(ref, safe=""), "cookie": head.get("set-cookie", "").split(";", 1)[0], "host": host}
+    return {"owner": owner, "bot": bot, "pid": pid, "tid": tid, "htid": hidden_task["id"], "ref": quote(ref, safe=""),
+            "cookie": head.get("set-cookie", "").split(";", 1)[0], "host": host}
 
 
 APPROVE_TILES = {"확인 요청", "세션 승인", "결정 변경(DCR)", "지침 제안"}
@@ -445,6 +475,83 @@ def answer_cases(impl: str, exe: str, tmp: Path, port: int, hub: Hub, env: dict[
     _record(f"[{impl}] 로그아웃으로 연 프로젝트 링크 — 로그인 양식이 먼저", "허브 계정 로그인" in out and "콜사인 토큰으로 열기" in out, out[-300:])
 
 
+def reveal_cases(impl: str, exe: str, tmp: Path, port: int, hub: Hub, env: dict[str, str], doms: dict[str, str]) -> None:
+    """보이지 않는 문자를 본문 요소마다 드러낸다 — .exact 요소별 확인 · 메시지 모든 칸 · 하네스 제보 · task (TASK-2026-11-25-claude-plex-009)."""
+    pid = env["pid"]
+    conf, guide, orch = doms["viewConfirmations"], doms["viewGuide"], doms["viewOrchestration"]
+    exact_targets = {
+        "확인 요청 제목": (conf, '<h2 class="exact">제<mark class="hidden-char">U+202E</mark>목</h2>'),
+        "확인 요청 질문": (conf, '<p class="exact">질<mark class="hidden-char">U+200B</mark>문</p>'),
+        "확인 요청 설명": (conf, '<pre class="wrap exact">설<mark class="hidden-char">U+2066</mark>명</pre>'),
+        "확인 요청 문서 차이": (conf, '<pre class="wrap exact" data-doc-diff="purpose">'),
+        "지침 제안 메모": (guide, '<div class="exact">메<mark class="hidden-char">U+200B</mark>모</div>'),
+        "지침 지금 본문": (guide, '<summary>지금 본문</summary><pre class="wrap exact">'),
+        "지침 바뀐 줄": (guide, '<pre class="diff exact">'),
+        "오케스트레이션 승인 제목": (orch, '<strong class="exact">owner-a 가 pc 에서 fake 세션을 띄우려 해요</strong>'),
+        "task 계획 원문": (doms["viewTask"], '<summary>계획 원문</summary><pre class="wrap exact">'),
+    }
+    missing = {k: v for k, (d, s) in exact_targets.items() if s not in d}
+    _record(f"[{impl}] 본문 요소마다 .exact — 한 곳만 떼어도 red", not missing, f"missing={list(missing)}")
+
+    # 메시지 본문 — 텍스트 · 상태 · 결정 · 모르는 칸을 빠짐없이, 보이지 않는 문자 드러냄
+    at = orch.find("새 배정 알림")
+    start = orch.rfind('<div class="decision">', 0, at) if at > 0 else -1
+    end = orch.find('<div class="decision">', at) if at > 0 else -1
+    card = orch[start:end if end > 0 else start + 4000] if start >= 0 else ""
+    want_card = ["<div class=\"exact\">새 배정 알림</div>",
+                 '<div class="exact">배정한 task 를 확인해 주세요<mark class="hidden-char">U+200B</mark></div>',
+                 '<span class="chip planned">planned<mark class="hidden-char">U+202E</mark></span>',
+                 '<span class="chip planned">go<mark class="hidden-char">U+2069</mark></span>',
+                 '<span class="exact">추가<mark class="hidden-char">U+200D</mark></span>',
+                 'title="extra"']
+    raw_card = [f"U+{ord(ch):04X}" for ch in "\u202e\u2066\u200b\u2069\u200d" if ch in html.unescape(card)]
+    _record(f"[{impl}] 메시지 본문 — 모든 칸 · state · decision · 보이지 않는 문자",
+            bool(card) and all(x in card for x in want_card) and not raw_card
+            and '<div class="exact">문자열 본문<mark class="hidden-char">U+2066</mark></div>' in orch,
+            f"card={'yes' if card else 'no'} missing={[x for x in want_card if x not in card]} raw={raw_card}")
+
+    # 하네스 제보 — 대기 카드 제목 · JSON · 처리 결과 메모
+    hp = doms["viewHarnesses"]
+    pre = re.search(r'<pre class="wrap exact">(.*?)</pre>', hp, re.S)
+    pending_ok = ('<h2 class="exact">Hidden Harness<mark class="hidden-char">U+202E</mark> · hidden-pending</h2>' in hp
+                  and bool(pre) and all(f'>{u}</mark>' in pre[1] for u in ("U+202E", "U+200D", "U+2066")))
+    _record(f"[{impl}] 하네스 제보 대기 — 제목 · JSON 본문 · 보이지 않는 문자", pending_ok, (pre[1][:200] if pre else hp[-300:]))
+
+    hr = draw(exe, tmp, port, "harnesses?status=rejected")
+    hpre = re.search(r'<pre class="wrap exact">(.*?)</pre>', hr, re.S)
+    rejected_ok = ('<h2 class="exact">Hidden Reject<mark class="hidden-char">U+200B</mark> · hidden-rejected</h2>' in hr
+                   and '<span class="exact">거절 메모<mark class="hidden-char">U+200B</mark></span>' in hr
+                   and bool(hpre) and '>U+200B</mark>' in hpre[1]
+                   and not any(ch in html.unescape(re.sub(r"<[^>]+>", "", hr)) for ch in "\u202e\u2066\u2069\u200d\u200b"))
+    _record(f"[{impl}] 하네스 제보 처리 결과 — 제목 · 거절 메모 · JSON · 보이지 않는 문자", rejected_ok, hr[-500:])
+
+    # task 화면 — 제목 · 설명 · 진척 · 분류 · 기준 · 결과 · 검증 · 테스트 · 이력 변경값
+    td = draw(exe, tmp, port, f"p/{pid}/t/{env['htid']}")
+    ts, te = td.find('<h1 class="exact">숨은 제목'), td.find("</section>", td.find('<h1 class="exact">숨은 제목'))
+    tcard = td[ts:te] if ts >= 0 and te > ts else ""
+    want_task = ['<h1 class="exact">숨은 제목<mark class="hidden-char">U+202E</mark> 제목</h1>',
+                 '<p class="exact">설명 <mark class="hidden-char">U+2066</mark>문장</p>',
+                 '<span class="exact">분류1<mark class="hidden-char">U+202E</mark> / 분류2 / 분류3</span>',
+                 '<span class="exact">기준 <mark class="hidden-char">U+200B</mark>하나</span>',
+                 '<p class="exact">결과 <mark class="hidden-char">U+2069</mark>값</p>',
+                 '<p class="exact">검증 <mark class="hidden-char">U+200D</mark>값</p>',
+                 '<span class="exact">테스트<mark class="hidden-char">U+2066</mark>이름</span>',
+                 '<span class="exact">요약<mark class="hidden-char">U+200B</mark>값</span>']
+    marks = [tcard.count(f">{u}</mark>") for u in ("U+202E", "U+2066", "U+200B", "U+2069", "U+200D")]
+    visible = html.unescape(re.sub(r"<[^>]+>", "", tcard))
+    raw_task = [f"U+{ord(ch):04X}" for ch in "\u202e\u2066\u200b\u2069\u200d" if ch in visible]
+    event_pres = re.findall(r'바뀐 값</summary><pre class="wrap exact">(.*?)</pre>', td, re.S)
+    progress_exact = re.search(r'<span class="exact">\[[^\]]+\] 진척 <mark class="hidden-char">U\+202E</mark>메모</span>', tcard)
+    _record(f"[{impl}] task 화면 — 제목 · 설명 · 진척 · 기준 · 결과 · 검증 · 테스트 · 이력의 보이지 않는 문자",
+            bool(tcard) and all(x in tcard for x in want_task) and bool(progress_exact)
+            and marks == [3, 2, 2, 1, 1] and not raw_task
+            and any('mark class="hidden-char"' in b for b in event_pres),
+            f"marks={marks} raw={raw_task} missing={[x for x in want_task if x not in tcard]} event_pres={len(event_pres)}")
+
+    styles = {name: re.findall(r'data-exact="([^"]*)"', d)[:1] for name, d in (("harnesses", hr), ("task", td))}
+    _record(f"[{impl}] 보이지 않는 문자를 드러내는 요소의 계산된 .exact 스타일", all(x == ["bidi-override/pre-wrap"] for x in styles.values()), f"{styles}")
+
+
 def p2_cases(impl: str, exe: str, tmp: Path, port: int, hub: Hub, env: dict[str, str], doms: dict[str, str]) -> None:
     """재채점 P2 (TASK-2026-11-26-claude-plex-030) — 마일스톤 순서 · DCR 이름 하나 · '지금' 0건이면 다음 필터."""
     ov, rm = html.unescape(doms["viewProject"]), html.unescape(doms["viewRoadmap"])
@@ -572,6 +679,7 @@ def measure(impl: str, cmd: list[str] | None, exe: str, tmp: Path) -> None:
         decide_cases(impl, exe, tmp, port, hub, env, doms)  # DCR 을 결정하는 dcr_cases 보다 먼저 — 네 묶음이 모두 차 있을 때
         dcr_cases(impl, exe, tmp, port, hub, env, doms)
         answer_cases(impl, exe, tmp, port, hub, env, doms)
+        reveal_cases(impl, exe, tmp, port, hub, env, doms)
         rm = doms["viewRoadmap"]
         rm_text = html.unescape(rm)
         done_blocks = re.findall(r'<details class="wbs-done"[^>]*>.*?</details>', rm_text, re.S)
@@ -591,7 +699,7 @@ def measure(impl: str, cmd: list[str] | None, exe: str, tmp: Path) -> None:
         _record(f"[{impl}] 로드맵 — 열린 것 먼저 · 완료는 접기", 0 < rm.find("<h2>허브 화면 재정비") < fold < rm.find("<h2>계정 · 권한"), f"접기 {fold}")
         orch = doms["viewOrchestration"]
         _record(f"[{impl}] 오케스트레이션 — 메시지 본문", all(x in orch for x in ("새 배정 알림", "배정한 task 를 확인해 주세요", "문자열 본문")))
-        _record(f"[{impl}] 오케스트레이션 — 지시문 · 메시지의 보이지 않는 문자", [orch.count(f">{u}</mark>") for u in ("U+202E", "U+FFFC", "U+200B", "U+2066")] == [2, 2, 1, 1])
+        _record(f"[{impl}] 오케스트레이션 — 지시문 · 메시지의 보이지 않는 문자", [orch.count(f">{u}</mark>") for u in ("U+202E", "U+FFFC", "U+200B", "U+2066", "U+2069", "U+200D")] == [3, 2, 1, 1, 1, 1])
         # 승인 카드 — "누가 어느 PC 에서 무엇을" 이 제목, ID 는 보조 줄 · 승인 대기가 리스 제어 위 (TASK-2026-11-26-claude-plex-017)
         text = html.unescape(orch)
         # 주어는 콜사인이어야 한다 — requested_by 는 오케스트레이터 세션 ID 라 문장 꼴만 보면 'S-… 가' 도 통과했다 (TASK-2026-11-26-claude-plex-023)

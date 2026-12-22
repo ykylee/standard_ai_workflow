@@ -272,7 +272,7 @@ def build_app(store: Store, *, public_url: str, exposure: str = "loopback", cloc
             if len(raw) > 4096:
                 raise HubError(413, "payload_too_large", "환경 등록 본문 상한 4096 바이트", {"limit": 4096})
             try:
-                payload = json.loads(raw.decode("utf-8"))
+                payload = loads_body(raw)
             except (UnicodeDecodeError, json.JSONDecodeError) as exc:
                 raise HubError(400, "invalid_json", "환경 등록 본문은 JSON 이어야 해요") from exc
             if not isinstance(payload, dict) or set(payload) - {"name", "host_label", "client_label"}:
@@ -294,7 +294,7 @@ def build_app(store: Store, *, public_url: str, exposure: str = "loopback", cloc
             raw = await request.body()
             if len(raw) > 4096:
                 raise HubError(413, "payload_too_large", "환경 연결 본문 상한 4096 바이트", {"limit": 4096})
-            payload = json.loads(raw.decode("utf-8")) if raw.strip() else {}
+            payload = loads_body(raw) if raw.strip() else {}
             if not isinstance(payload, dict) or set(payload) - {"callsign", "ttl_s"}:
                 raise HubError(400, "invalid_field", "callsign, ttl_s만 받을 수 있어요")
             token = _bearer(request.headers)
@@ -320,7 +320,7 @@ def build_app(store: Store, *, public_url: str, exposure: str = "loopback", cloc
             raw = await request.body()
             if len(raw) > 4096:
                 raise HubError(413, "payload_too_large", "환경 연결 본문 상한 4096 바이트", {"limit": 4096})
-            payload = json.loads(raw.decode("utf-8")) if raw.strip() else {}
+            payload = loads_body(raw) if raw.strip() else {}
             if not isinstance(payload, dict) or set(payload) != {"code"} or not isinstance(payload["code"], str):
                 raise HubError(400, "invalid_field", "code 문자열만 받을 수 있어요")
             token = _bearer(request.headers)
@@ -351,7 +351,7 @@ def build_app(store: Store, *, public_url: str, exposure: str = "loopback", cloc
             if len(body) > limit:
                 raise HubError(413, "payload_too_large", f"본문 상한 {limit} 바이트", {"limit": limit})
             try:
-                args = json.loads(body.decode("utf-8")) if body.strip() else {}
+                args = loads_body(body) if body.strip() else {}
             except (UnicodeDecodeError, json.JSONDecodeError) as exc:
                 raise HubError(400, "invalid_json", f"본문이 JSON 이 아니에요: {exc}") from exc
             token = _bearer(request.headers)

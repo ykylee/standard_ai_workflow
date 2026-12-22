@@ -256,7 +256,7 @@ def seed(hub: Hub, db: Path, impl: str) -> dict[str, str]:
     t_open = must("hub_task_create", {"title": "남은 화면 작업", "wbs": "M-002/WBS-4.1", "fields": {"done_criteria": ["끝"]}}, owner)["task"]
     must("hub_task_claim", {"id": t_open["id"]}, owner)
     # 보이지 않는 문자를 드러내는지 — task 화면 · 하네스 제보 화면 (TASK-2026-11-25-claude-plex-009)
-    hidden_task = must("hub_task_create", {"title": "숨은 제목\u202e 제목", "wbs": "exempt", "wbs_exempt_reason": "화면 검사 fixture",
+    hidden_task = must("hub_task_create", {"title": "숨은 제목\u202e 제목", "wbs": "M-003/WBS-2.1",
         "description": "설명 \u2066문장",
         "fields": {"done_criteria": ["기준 \u200b하나"], "result": "결과 \u2069값",
                    "category": {"level_1": "분류1\u202e", "level_2": "분류2", "level_3": "분류3"},
@@ -293,6 +293,11 @@ def seed(hub: Hub, db: Path, impl: str) -> dict[str, str]:
     must("hub_approval_request", {"session": sw, "title": "원본 등록", "question": "온보딩 문서를 등록할까요?", "action": {
         "type": "knowledge_source_register", "source_id": "onboard-docs", "repo_key": "github.com/acme/screens-demo",
         "allowlist": ["docs/a.md", "docs/b.md"]}}, bot)
+    with sqlite3.connect(db) as c:
+        c.execute("INSERT INTO migration_1x (project_id,id,at,callsign,status,plan_json) VALUES (?,?,'2026-11-25T00:00:00+00:00',?,'done',?)",
+                  (pid, "MIG-0001", "bot-a", json.dumps({"detected": {"branch": "main\u202e", "head": "abcdef1234567890", "uncommitted": []}})))
+    must("hub_approval_request", {"session": sw, "title": "이관 표식", "question": "이관 표식을 남길까요?", "action": {
+        "type": "migrate_marker", "migration_id": "MIG-0001", "marker": "issue"}}, bot)
     must("hub_guide_propose", {"base_version": must("hub_guide_get", {}, bot)["version"], "body": "# 지침\n\n새 규\u202e칙\n", "note": "메\u200b모"}, bot)
     st, _, _ = ui._req(hub.base, f"/api/projects/{pid}/orchestration/lease", token=owner, method="POST", body={"action": "declare", "session": so})
     assert st == 200
@@ -479,6 +484,11 @@ def reveal_cases(impl: str, exe: str, tmp: Path, port: int, hub: Hub, env: dict[
     """보이지 않는 문자를 본문 요소마다 드러낸다 — .exact 요소별 확인 · 메시지 모든 칸 · 하네스 제보 · task (TASK-2026-11-25-claude-plex-009)."""
     pid = env["pid"]
     conf, guide, orch = doms["viewConfirmations"], doms["viewGuide"], doms["viewOrchestration"]
+    st_plan, out_plan, _ = hub.call("hub_task_create", {"title": "계획 숨은 글자 검사", "wbs": "exempt", "wbs_exempt_reason": "화면 검사 fixture",
+        "plan_md": "- Claims: C1 화면에서 결정에 답한다\u202e\n- Decisions: D1 [C1] 어느 저장소? | default: sqlite | options: sqlite = 파일 하나; pg = 서버 | state: proposed\n",
+        "fields": {"done_criteria": ["끝"]}}, env["owner"])
+    assert st_plan == 200, out_plan
+    plan_dom = draw(exe, tmp, port, f"p/{pid}/t/{out_plan['task']['id']}")
     exact_targets = {
         "확인 요청 제목": (conf, '<h2 class="exact">제<mark class="hidden-char">U+202E</mark>목</h2>'),
         "확인 요청 질문": (conf, '<p class="exact">질<mark class="hidden-char">U+200B</mark>문</p>'),
@@ -489,9 +499,14 @@ def reveal_cases(impl: str, exe: str, tmp: Path, port: int, hub: Hub, env: dict[
         "지침 바뀐 줄": (guide, '<pre class="diff exact">'),
         "오케스트레이션 승인 제목": (orch, '<strong class="exact">owner-a 가 pc 에서 fake 세션을 띄우려 해요</strong>'),
         "task 계획 원문": (doms["viewTask"], '<summary>계획 원문</summary><pre class="wrap exact">'),
+        "task 계획 주장": (plan_dom, '<summary>C1 — <span class="exact">화면에서 결정에 답한다<mark class="hidden-char">U+202E</mark></span></summary>'),
+        "task 계획 기본값 안내": (plan_dom, '<label class="muted exact"><input'),
+        "확인 요청 지식 원본": (conf, '<span class="mono exact">onboard-docs</span>'),
+        "확인 요청 지식 저장소": (conf, '<span class="mono exact">github.com/acme/screens-demo</span>'),
+        "확인 요청 이관 브랜치": (conf, '브랜치 <span class="exact">main<mark class="hidden-char">U+202E</mark></span>'),
     }
-    missing = {k: v for k, (d, s) in exact_targets.items() if s not in d}
-    _record(f"[{impl}] 본문 요소마다 .exact — 한 곳만 떼어도 red", not missing, f"missing={list(missing)}")
+    missing = [k for k, (d, s) in exact_targets.items() if s not in d]
+    _record(f"[{impl}] 본문 요소마다 .exact — 한 곳만 떼어도 red", not missing, f"missing={missing}")
 
     # 메시지 본문 — 텍스트 · 상태 · 결정 · 모르는 칸을 빠짐없이, 보이지 않는 문자 드러냄
     at = orch.find("새 배정 알림")
@@ -547,6 +562,14 @@ def reveal_cases(impl: str, exe: str, tmp: Path, port: int, hub: Hub, env: dict[
             and marks == [3, 2, 2, 1, 1] and not raw_task
             and any('mark class="hidden-char"' in b for b in event_pres),
             f"marks={marks} raw={raw_task} missing={[x for x in want_task if x not in tcard]} event_pres={len(event_pres)}")
+
+    # task 목록 제목 링크 · 로드맵 WBS task 링크 — task 제목의 보이지 않는 문자를 .exact 로 드러낸다
+    all_dom = draw(exe, tmp, port, f"p/{pid}/s/all")
+    title_link = f'<a class="exact" href="#/p/{pid}/t/{env["htid"]}">숨은 제목<mark class="hidden-char">U+202E</mark> 제목</a>'
+    wbs_link = f'<a class="exact" href="#/p/{pid}/t/{env["htid"]}" title="{env["htid"]}">숨은 제목<mark class="hidden-char">U+202E</mark> 제목</a>'
+    _record(f"[{impl}] task 목록 · 로드맵 WBS task 링크 — 제목의 보이지 않는 문자와 .exact",
+            title_link in all_dom and wbs_link in doms["viewRoadmap"],
+            f"list={title_link in all_dom} wbs={wbs_link in doms['viewRoadmap']}")
 
     styles = {name: re.findall(r'data-exact="([^"]*)"', d)[:1] for name, d in (("harnesses", hr), ("task", td))}
     _record(f"[{impl}] 보이지 않는 문자를 드러내는 요소의 계산된 .exact 스타일", all(x == ["bidi-override/pre-wrap"] for x in styles.values()), f"{styles}")
@@ -755,7 +778,7 @@ def measure(impl: str, cmd: list[str] | None, exe: str, tmp: Path) -> None:
         raw = [f"U+{ord(ch):04X}" for ch in "\u202e\u2028\u0000\u200b\u3164\u00a0\U000e0041\u2066" if ch in html.unescape(conf)]
         marks = [conf.count(f">{u}</mark>") for u in ("U+202E", "U+2028", "U+0000", "U+200B", "U+3164", "U+00A0", "U+E0041", "U+2066")]
         _record(f"[{impl}] 확인 요청 — 보이지 않는 문자를 드러낸다 (본문 · 제목 · 질문 · 설명)",
-                not raw and marks == [3, 2, 2, 3, 2, 2, 2, 1] and "보이지 않는 문자 7개" in conf, f"{raw} {marks}")
+                not raw and marks == [4, 2, 2, 3, 2, 2, 2, 1] and "보이지 않는 문자 7개" in conf, f"{raw} {marks}")
         cards = {t: c for c in re.findall(r'<section class="card">.*?(?=<section class="card"><div class="row"><h2|$)', conf, re.S)
                  for t in ("purpose", "profile") if f'data-doc-diff="{t}"' in c}
         approve = {t: re.search(r'<button type="button"([^>]*)>승인<', c) for t, c in cards.items()}

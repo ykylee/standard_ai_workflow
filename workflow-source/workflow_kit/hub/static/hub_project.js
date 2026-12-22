@@ -236,7 +236,7 @@ async function viewProject(pid, status, query) {
   // 아무 task 도 '지금 하는 일' 을 적지 않았으면 빈 열을 그리지 않는다
   const hasDoing = tr.status === 200 && tr.data.tasks.some((t) => t.progress_note);
   const rows = tr.status === 200 ? tr.data.tasks.map((t) => el("tr", {},
-    el("td", { class: "t-title" }, el("a", { href: `${base}/t/${encodeURIComponent(t.id)}` }, reveal(t.title || t.id)),
+    el("td", { class: "t-title" }, el("a", { class: "exact", href: `${base}/t/${encodeURIComponent(t.id)}` }, reveal(t.title || t.id)),
       el("span", { class: "t-id" }, t.id), category(t) ? el("span", { class: "t-cat exact" }, reveal(category(t))) : null),
     el("td", { class: "t-status" }, chip(t.status)),
     el("td", { class: "t-more", "data-label": "맡은 이" }, t.assignee || "—"),
@@ -330,7 +330,7 @@ function renderWbsNode(base, node, titles, milestoneId) {
   const linked = node.linked_task_ids || [];
   const taskList = (ids) => el("ul", { class: "wbs-tasks" }, ids.map((tid) => {
     const t = titles.get(tid);
-    return el("li", {}, t ? chip(t.status) : null, " ", el("a", { href: `${base}/t/${encodeURIComponent(tid)}`, title: tid }, t ? reveal(t.title) : tid));
+    return el("li", {}, t ? chip(t.status) : null, " ", el("a", { class: "exact", href: `${base}/t/${encodeURIComponent(tid)}`, title: tid }, t ? reveal(t.title) : tid));
   }));
   // 완료 task 링크는 운영 마일스톤에서 수십 개가 펼쳐진다 — 완료한 것만 접고 열린 것은 그대로 보인다.
   const isDone = (tid) => (titles.get(tid) || {}).status === "done";
@@ -524,7 +524,7 @@ function renderPlanSection(pid, tid, plan, principal, planMd, onDone) {
         el("summary", {}, el("span", { class: "row" }, el("strong", {}, `${d.id} [${d.claim_id}]`), decisionState(d, true), el("span", { class: "exact" }, reveal(d.question)))),
         el("div", { class: "claim-body" },
           el("div", { class: "options" }, radios),
-          el("label", { class: "muted" }, openedBox, "선택지를 확인했어요 — 고르지 않으면 기본값(", reveal(d.default), ")으로 답해요")));
+          el("label", { class: "muted exact" }, openedBox, "선택지를 확인했어요 — 고르지 않으면 기본값(", reveal(d.default), ")으로 답해요")));
       openedBox.addEventListener("change", () => { appState.dirty = true; });
       return det;
     }
@@ -549,7 +549,7 @@ function renderPlanSection(pid, tid, plan, principal, planMd, onDone) {
   const treeNodes = plan.claims.map((c) => {
     const ds = byClaim.get(c.id) || [];
     return el("details", { class: "claim", open: true },
-      el("summary", {}, `${c.id} — `, reveal(c.text)),
+      el("summary", {}, `${c.id} — `, el("span", { class: "exact" }, reveal(c.text))),
       ds.length ? el("div", { class: "claim-body" }, ds.map(decisionBlock))
         : el("div", { class: "claim-body muted" }, "이 주장에 연결된 결정 없음"));
   });

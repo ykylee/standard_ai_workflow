@@ -265,11 +265,11 @@ function confirmAction(req, actingAccount) {
   return req.action ? el("section", { class: "card", "data-action": req.action.type },
       el("h3", {}, "승인하면 실행되는 일"),
       ...(req.action.type === "project_doc_put" ? docPutCard(req) : req.action.type === "knowledge_source_register" ? [
-      el("p", {}, "지식 원본 등록 · ", el("span", { class: "mono" }, reveal(req.action.summary.source_id)), " · 저장소 ", el("span", { class: "mono" }, reveal(req.action.summary.repo_key))),
+      el("p", {}, "지식 원본 등록 · ", el("span", { class: "mono exact" }, reveal(req.action.summary.source_id)), " · 저장소 ", el("span", { class: "mono exact" }, reveal(req.action.summary.repo_key))),
       el("p", { class: "muted" }, `승인하면 요청한 콜사인 ${req.requested_by} 만 24시간 안에 한 번 실행할 수 있어요. 아래 경로의 문서 ${req.action.summary.paths}개만 스냅샷으로 받아요.`),
       el("ul", { "data-source-paths": String(req.action.summary.paths) }, req.action.summary.allowlist.map((x) => el("li", { class: "mono exact" }, reveal(x))))] : [
       el("p", {}, `${{ migrate_import: "1.x 기록 들여오기", migrate_marker: "'허브로 옮김' 표식" }[req.action.type] || req.action.type} · ${req.action.summary.migration_id}`),
-      el("p", { class: "muted" }, `승인하면 요청한 콜사인 ${req.requested_by} 만 24시간 안에 한 번 실행할 수 있어요. 브랜치 `, reveal(req.action.summary.branch), ` · ${String(req.action.summary.head).slice(0, 8)} · 미커밋 파일 ${req.action.summary.uncommitted}개`),
+      el("p", { class: "muted" }, `승인하면 요청한 콜사인 ${req.requested_by} 만 24시간 안에 한 번 실행할 수 있어요. 브랜치 `, el("span", { class: "exact" }, reveal(req.action.summary.branch)), ` · ${String(req.action.summary.head).slice(0, 8)} · 미커밋 파일 ${req.action.summary.uncommitted}개`),
       req.action.summary.files ? el("ul", {}, Object.entries(req.action.summary.files).map(([k, n]) => el("li", {}, `${k}: ${n}개 파일`))) : null,
       req.action.summary.marker ? el("p", {}, `표식 동작: ${req.action.summary.marker}`) : null]),
       actingAccount ? null : alertBox("warn", "이 승인은 허브 계정 로그인이 필요해요. 홈에서 계정으로 로그인한 뒤 승인해 주세요.")) : null;

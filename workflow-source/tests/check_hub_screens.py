@@ -201,8 +201,9 @@ def problems(dom: str, want: str) -> list[str]:
     return out
 
 
-# 로드맵 순서(M-001 · M-003 · M-002 · M-004)와 화면 순서(현재 M-002 → 진행 중 M-004 → 예정 M-003)가 다르게 — 순서 case 가 둘의 차이를 본다
-MILES = [("M-001", "계정 · 권한", 1), ("M-003", "워크벤치 정리", 2), ("M-002", "허브 화면 재정비", 3), ("M-004", "Go 허브 이전", 4)]
+# 로드맵 순서(M-001 · M-003 · M-004 · M-002)와 화면 순서(현재 M-002 → 진행 중 M-004 → 예정 M-003)가 다르게 —
+# 진행 중 배경 M-004 가 로드맵 순서상 현재 M-002 보다 앞서므로 rank 의 현재 분기 제거가 red 로 잡힌다 (TASK-2026-11-25-claude-plex-002)
+MILES = [("M-001", "계정 · 권한", 1), ("M-003", "워크벤치 정리", 2), ("M-004", "Go 허브 이전", 3), ("M-002", "허브 화면 재정비", 4)]
 
 
 def seed(hub: Hub, db: Path, impl: str) -> dict[str, str]:
@@ -227,7 +228,9 @@ def seed(hub: Hub, db: Path, impl: str) -> dict[str, str]:
     assert dcr
     miles = MILES
 
-    wbs = {1: "계정 관리자 권한", 2: "워크벤치 결정 응답 정리", 3: "개요 화면 진척 띠", 4: "Go 허브 화면 API 맞추기"}
+    wbs = {"M-001": "계정 관리자 권한", "M-002": "개요 화면 진척 띠", "M-003": "워크벤치 결정 응답 정리", "M-004": "Go 허브 화면 API 맞추기"}
+    # 진행 중 배경 M-004 가 현재 M-002 보다 로드맵 순서상 앞서도록 — M-004 는 M-002 를 parallel_allowed 에 두지 않는다.
+    parallel = {"M-001": [], "M-003": [], "M-004": [], "M-002": ["M-001", "M-003", "M-004"]}
 
     def roadmap(version: int, first: str) -> None:
         status = {"M-001": first, "M-002": "in_progress", "M-003": "planned", "M-004": "in_progress"}
@@ -235,7 +238,7 @@ def seed(hub: Hub, db: Path, impl: str) -> dict[str, str]:
             f"- **{i}** [implementation] {t} — status: {status[i]}\n  - path: [`./{i}-x.md`](./{i}-x.md)\n" for i, t, _ in miles)}, owner)
         for i, t, n in miles:
             must("hub_roadmap_put", {"path": f"{i}-x.md", "expected_version": version, "body": f"---\nid: {i}\ntitle: {t}\nsdlc_phase: implementation\nstatus: {status[i]}\n"
-                                     f"order: {n}\nparallel_allowed: [M-001, M-002, M-003, M-004]\ndeliverables: []\n---\n\n# {i}\n\n## WBS\n\n- **WBS-{n}.1** {wbs[n]}\n"}, owner)
+                                     f"order: {n}\nparallel_allowed: [{', '.join(parallel[i])}]\ndeliverables: []\n---\n\n# {i}\n\n## WBS\n\n- **WBS-{n}.1** {wbs[i]}\n"}, owner)
 
     roadmap(0, "in_progress")
     must("hub_idea_add", {"body": "이력 화면에서 검색할 수 있으면 좋겠다"}, bot)
@@ -244,6 +247,14 @@ def seed(hub: Hub, db: Path, impl: str) -> dict[str, str]:
     t1 = must("hub_task_get", {"id": t1["id"]}, owner)["task"]
     must("hub_task_close", {"id": t1["id"], "expected_version": t1["version"], "validation_result": "확인"}, owner)
     roadmap(1, "done")  # done 선언은 task 가 끝난 뒤 (그 전에는 WBS 게이트가 task 를 막는다)
+    # 완료 task 링크 접기 — 열린 마일스톤(M-002) WBS 에 완료 2건 · 진행 1건을 둔다
+    for title in ("완료한 화면 작업 하나", "완료한 화면 작업 둘"):
+        t = must("hub_task_create", {"title": title, "wbs": "M-002/WBS-4.1", "fields": {"done_criteria": ["끝"]}}, owner)["task"]
+        must("hub_task_claim", {"id": t["id"]}, owner)
+        t = must("hub_task_get", {"id": t["id"]}, owner)["task"]
+        must("hub_task_close", {"id": t["id"], "expected_version": t["version"], "validation_result": "확인"}, owner)
+    t_open = must("hub_task_create", {"title": "남은 화면 작업", "wbs": "M-002/WBS-4.1", "fields": {"done_criteria": ["끝"]}}, owner)["task"]
+    must("hub_task_claim", {"id": t_open["id"]}, owner)
     must("hub_approval_request", {"session": sw, "title": "배포 전 확인", "question": "3.9.0 을 홈랩 허브에 배포해도 될까요?"}, bot)
     must("hub_project_doc_put", {"name": "purpose", "body": DOC_OLD, "expected_version": 0}, owner)
     must("hub_project_doc_put", {"name": "profile", "body": "옛 프로필\n", "expected_version": 0}, owner)
@@ -441,8 +452,9 @@ def p2_cases(impl: str, exe: str, tmp: Path, port: int, hub: Hub, env: dict[str,
     rail_open = re.findall(r'<a role="listitem"[^>]*class="[^"]*\bopen\b[^"]*"[^>]*>.*?<span class="lbl">([^<]*)</span>', rail[1] if rail else "", re.S)
     names = {t for _, t, _ in MILES}
     rm_open = [t for t in re.findall(r"<h2>([^<]*)</h2>", rm.split('data-keep="rm-done"', 1)[0]) if t in names]
-    _record(f"[{impl}] 진척 띠의 열린 마일스톤 순서 = 로드맵 화면 순서", len(rail_open) == 3 and rail_open == rm_open,
-            f"rail={rail_open} roadmap={rm_open}")
+    want_open = ["허브 화면 재정비", "Go 허브 이전", "워크벤치 정리"]
+    _record(f"[{impl}] 진척 띠의 열린 마일스톤 순서 = 로드맵 화면 순서 — 현재가 배경보다 앞", len(rail_open) == 3 and rail_open == rm_open == want_open,
+            f"rail={rail_open} roadmap={rm_open} want={want_open}")
     odd = {v: sorted(set(re.findall(r"결정 변경(?!\(DCR\))\S*", re.sub(r"<[^>]+>", " ", html.unescape(re.sub(r"<(script|style)\b.*?</\1>", "", d, flags=re.S))))))
            for v, d in doms.items()}
     odd = {v: x for v, x in odd.items() if x}
@@ -561,6 +573,15 @@ def measure(impl: str, cmd: list[str] | None, exe: str, tmp: Path) -> None:
         dcr_cases(impl, exe, tmp, port, hub, env, doms)
         answer_cases(impl, exe, tmp, port, hub, env, doms)
         rm = doms["viewRoadmap"]
+        rm_text = html.unescape(rm)
+        done_blocks = re.findall(r'<details class="wbs-done"[^>]*>.*?</details>', rm_text, re.S)
+        folded = next((b for b in done_blocks if "완료한 화면 작업 하나" in b and "완료한 화면 작업 둘" in b), "")
+        outside = re.sub(r'<details class="wbs-done"[^>]*>.*?</details>', '', rm_text, flags=re.S)
+        _record(f"[{impl}] 로드맵 WBS — 완료한 task 링크는 접히고 열린 링크는 보인다",
+                bool(folded) and " open" not in folded.split(">", 1)[0] and "완료한 task (2)" in folded
+                and all(" open" not in b.split(">", 1)[0] for b in done_blocks)
+                and "남은 화면 작업" in outside and "남은 화면 작업" not in folded,
+                f"blocks={len(done_blocks)} folded={folded[:160]!r} outside_open={'남은 화면 작업' in outside}")
         fold = rm.find('data-keep="rm-done"')
         at = [rm.find(f"<h2>{t}") for t in ("허브 화면 재정비", "Go 허브 이전", "워크벤치 정리", "계정 · 권한")]
         _record(f"[{impl}] 로드맵 — 현재 · 진행 중 · 예정 · 완료 순", at[0] > 0 and at == sorted(at), f"{at}")

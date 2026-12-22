@@ -325,19 +325,28 @@ async function viewProject(pid, status, query) {
 
 // --- 화면: 로드맵 (M-053 WBS-53.1) -----------------------------------------------------
 
-function renderWbsNode(base, node, titles) {
+function renderWbsNode(base, node, titles, milestoneId) {
   titles = titles || new Map();
+  const linked = node.linked_task_ids || [];
+  const taskList = (ids) => el("ul", { class: "wbs-tasks" }, ids.map((tid) => {
+    const t = titles.get(tid);
+    return el("li", {}, t ? chip(t.status) : null, " ", el("a", { href: `${base}/t/${encodeURIComponent(tid)}`, title: tid }, t ? t.title : tid));
+  }));
+  // 완료 task 링크는 운영 마일스톤에서 수십 개가 펼쳐진다 — 완료한 것만 접고 열린 것은 그대로 보인다.
+  const isDone = (tid) => (titles.get(tid) || {}).status === "done";
+  const openIds = linked.filter((tid) => !isDone(tid));
+  const doneIds = linked.filter(isDone);
+  const keep = milestoneId ? `wbs-done-${milestoneId}-${node.id}` : `wbs-done-${node.id}`;
   return el("li", { class: "wbs-node" },
     el("div", { class: "row" }, chip(node.derived_status), el("span", {}, node.title), el("span", { class: "mono muted" }, node.id),
       node.total_leaves ? el("span", { class: "muted" }, `${node.done_leaves}/${node.total_leaves} 끝남`) : null),
-    node.linked_task_ids && node.linked_task_ids.length
-      ? el("ul", { class: "wbs-tasks" }, node.linked_task_ids.map((tid) => {
-        const t = titles.get(tid);
-        return el("li", {}, t ? chip(t.status) : null, " ", el("a", { href: `${base}/t/${encodeURIComponent(tid)}`, title: tid }, t ? t.title : tid));
-      }))
+    openIds.length ? taskList(openIds) : null,
+    doneIds.length
+      ? el("details", { class: "wbs-done", "data-keep": keep },
+        el("summary", {}, `완료한 task (${doneIds.length})`), taskList(doneIds))
       : null,
     node.children && node.children.length
-      ? el("ul", { class: "wbs-list" }, node.children.map((ch) => renderWbsNode(base, ch, titles))) : null);
+      ? el("ul", { class: "wbs-list" }, node.children.map((ch) => renderWbsNode(base, ch, titles, milestoneId))) : null);
 }
 
 // 로드맵 경고 코드 → 쉬운 말 (원래 코드는 줄의 title 에)
@@ -386,7 +395,7 @@ async function viewRoadmap(pid) {
     el("div", { class: "meter" },
       el("div", { class: "muted" }, `세부 작업 ${m.done_leaves} / ${m.total_leaves} 끝남 (${Math.round((m.progress || 0) * 100)}%)`),
       el("progress", { value: m.progress || 0, max: 1, "aria-label": `${m.id} 진척` })),
-    m.wbs && m.wbs.length ? el("ul", { class: "wbs-list" }, m.wbs.map((w) => renderWbsNode(base, w, titles))) : null);
+    m.wbs && m.wbs.length ? el("ul", { class: "wbs-list" }, m.wbs.map((w) => renderWbsNode(base, w, titles, m.id))) : null);
   const order = milestoneOrder(st);
   const open = order.open;
   const done = order.done.reverse();  // 완료 접기 안은 최근 것부터

@@ -597,7 +597,7 @@ def case_15_input_parity(hub: Hub, db: Path, impl: str, token_owner: str, projec
             mid = result.get("message_id", "")
             row = c.execute("SELECT body_json FROM inbox_message WHERE id=?", (mid,)).fetchone()
             stored[key] = json.loads(row[0]) if row else None
-    _record(f"case 15a (hub_orch_message 입력 판정 · 저장 모양) [{impl}]",
+    _record(f"case 15 (hub_orch_message 입력 판정 · 저장 모양) [{impl}]",
             arr_status == 400 and arr.get("error_code") == "invalid_field" and arr.get("message") == "body: [string, object] 이어야 해요"
             and num_status == 400 and num.get("error_code") == "invalid_field"
             and str_status == 200 and obj_status == 200
@@ -616,7 +616,7 @@ def case_15_input_parity(hub: Hub, db: Path, impl: str, token_owner: str, projec
     nan_status, nan = raw_post("/api/account/enroll", nan_payload)
     tool_nan = b'{"session":"' + sid.encode() + b'","to":"parity-target","body":NaN}'
     tool_status, tool_body = raw_post("/v1/tools/hub_orch_message", tool_nan)
-    _record(f"case 15b (JSON 입구 — UTF-8 · NaN · 짝 없는 서로게이트) [{impl}]",
+    _record(f"case 16 (JSON 입구 — UTF-8 · NaN · 짝 없는 서로게이트) [{impl}]",
             bad_status == 400 and bad.get("error_code") == "invalid_json"
             and nan_status == 400 and nan.get("error_code") == "invalid_json"
             and tool_status == 400 and tool_body.get("error_code") == "invalid_json"
@@ -629,7 +629,7 @@ def case_15_input_parity(hub: Hub, db: Path, impl: str, token_owner: str, projec
     doc_status, doc, _ = hub.call("hub_project_doc_put", {"name": "purpose", "body": "x", "expected_version": huge}, token_owner)
     task_status, task, _ = hub.call("hub_task_update", {"id": task_id, "expected_version": huge, "values": {"title": "x"}},
                                     token_owner)
-    _record(f"case 15c (거대 판 번호 — int64 밖은 invalid_field) [{impl}]",
+    _record(f"case 17 (거대 판 번호 — int64 밖은 invalid_field) [{impl}]",
             doc_status == 400 and doc.get("error_code") == "invalid_field" and doc.get("message") == "expected_version: integer 이어야 해요"
             and task_status == 400 and task.get("error_code") == "invalid_field" and task.get("message") == "expected_version: integer 이어야 해요",
             f"doc={doc_status}/{doc.get('error_code')}/{doc.get('message')} "
@@ -644,7 +644,7 @@ def case_15_input_parity(hub: Hub, db: Path, impl: str, token_owner: str, projec
             direct = "ok"
         except HubError as exc:
             direct = (exc.status, exc.code)
-        _record("case 15d (직접 계정 가입 — UTF-8 아닌 비밀번호 400)", direct == (400, "invalid_field"), f"{direct}")
+        _record("case 18 (직접 계정 가입 — UTF-8 아닌 비밀번호 400)", direct == (400, "invalid_field"), f"{direct}")
 
 
 def case_4_to_10(tmp: Path, impl: str, cmd_prefix: list[str]) -> None:

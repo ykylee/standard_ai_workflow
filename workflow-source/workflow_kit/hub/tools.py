@@ -74,14 +74,12 @@ _INT64_MIN, _INT64_MAX = -(2 ** 63), 2 ** 63 - 1
 
 
 def _matches_type(value: Any, want: str) -> bool:
+    if want == "integer":
+        return isinstance(value, int) and not isinstance(value, bool) and _INT64_MIN <= value <= _INT64_MAX
     types = _PY_TYPES.get(want)
     if not types:
         return True
-    if not isinstance(value, types):
-        return False
-    if want == "integer":
-        return not isinstance(value, bool) and _INT64_MIN <= value <= _INT64_MAX
-    return True
+    return isinstance(value, types)
 
 
 def _want_label(want: Any) -> str:

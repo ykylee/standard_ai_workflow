@@ -154,7 +154,7 @@ func TestCallSessionAndInboxTools(t *testing.T) {
 		t.Fatalf("unexpected inbox: %#v", inbox)
 	}
 	if _, err := st.WriteTx(func(tx *sql.Tx) (map[string]any, error) {
-		_, err := st.EnqueueMessage(tx, ctx, p.ProjectID, "session", sid, "note", map[string]any{"text": "hello"}, p.Callsign, "", false, "")
+		_, err := st.EnqueueMessage(tx, ctx, p.ProjectID, "session", sid, "note", map[string]any{"text": "hello"}, p.Callsign, "", false, "", "")
 		return nil, err
 	}); err != nil {
 		t.Fatal(err)

@@ -59,7 +59,7 @@ func (s *Store) approvalNote(tx *sql.Tx, ctx Ctx, projectID, requestID string, b
 		return err
 	}
 	body["decide_with"] = "hub_approval_decide"
-	_, err := s.EnqueueMessage(tx, ctx, projectID, "callsign", owner, "approval", body, "hub", "", false, "")
+	_, err := s.EnqueueMessage(tx, ctx, projectID, "callsign", owner, "approval", body, "hub", "", false, "", requestID)
 	return err
 }
 
@@ -192,7 +192,7 @@ func (s *Store) ApprovalDecide(ctx Ctx, requestID, decision, note string) (map[s
 		if err != nil {
 			return nil, err
 		}
-		if _, err := s.EnqueueMessage(tx, ctx, p.ProjectID, toKind, to, "note", map[string]any{"event": "request_" + state, "request": requestID, "note": note}, p.Callsign, "", false, requestID); err != nil {
+		if _, err := s.EnqueueMessage(tx, ctx, p.ProjectID, toKind, to, "note", map[string]any{"event": "request_" + state, "request": requestID, "note": note}, p.Callsign, "", false, "", requestID); err != nil {
 			return nil, err
 		}
 		return map[string]any{"request": map[string]any{"id": requestID, "state": state}}, nil

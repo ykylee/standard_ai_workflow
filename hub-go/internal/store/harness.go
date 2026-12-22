@@ -533,7 +533,7 @@ func (s *Store) HarnessReportDecide(ctx Ctx, reportID, decision, note string, ow
 		_, err := s.EnqueueMessage(tx, ctx, projectID, "callsign", submittedBy, "approval", map[string]any{
 			"event": "harness_support_result", "report_id": reportID, "harness_id": harnessID,
 			"decision": decision, "state": approvedStatus, "setup_ready": decision == "approve", "note": note,
-		}, "hub", "", false, "")
+		}, "hub", "", false, "", reportID)
 		if err != nil {
 			return nil, err
 		}

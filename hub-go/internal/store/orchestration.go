@@ -70,7 +70,7 @@ func (s *Store) orchestratorLease(tx *sql.Tx, ctx Ctx, projectID string) (map[st
 	if err := tx.QueryRow("SELECT owner_callsign FROM project WHERE id=?", projectID).Scan(&owner); err != nil {
 		return nil, err
 	}
-	_, err = s.EnqueueMessage(tx, ctx, projectID, "callsign", owner, "note", map[string]any{"event": "orchestrator_lease_expired", "session": sessionID, "text": "오케스트레이터 lease 가 만료됐다 — 작업 세션의 배정은 그대로다. 다시 지정하려면 hub_orch_declare"}, "hub", "", false, "")
+	_, err = s.EnqueueMessage(tx, ctx, projectID, "callsign", owner, "note", map[string]any{"event": "orchestrator_lease_expired", "session": sessionID, "text": "오케스트레이터 lease 가 만료됐다 — 작업 세션의 배정은 그대로다. 다시 지정하려면 hub_orch_declare"}, "hub", "", false, "", "")
 	return nil, err
 }
 
@@ -173,7 +173,7 @@ func (s *Store) OrchDeclare(ctx Ctx, session string, callsign ...string) (map[st
 		if err := s.RecordEvent(tx, ctx, &p.ProjectID, "orchestrator_lease", targetID, "declare", nil, map[string]any{"session": nullableStr(sid), "callsign": call}, nil); err != nil {
 			return nil, err
 		}
-		if _, err := s.EnqueueMessage(tx, ctx, p.ProjectID, "callsign", call, "note", map[string]any{"event": "orchestrator_declared", "text": "이 콜사인이 프로젝트 오케스트레이터로 지정됐다 — hub_session_list 로 상태를 보고 hub_orch_assign 으로 배정한다"}, p.Callsign, "", false, ""); err != nil {
+		if _, err := s.EnqueueMessage(tx, ctx, p.ProjectID, "callsign", call, "note", map[string]any{"event": "orchestrator_declared", "text": "이 콜사인이 프로젝트 오케스트레이터로 지정됐다 — hub_session_list 로 상태를 보고 hub_orch_assign 으로 배정한다"}, p.Callsign, "", false, "", ""); err != nil {
 			return nil, err
 		}
 		return map[string]any{"orchestrator": map[string]any{"session": nullableStr(sid), "callsign": call, "expires_at": expires}}, nil
@@ -217,7 +217,7 @@ func (s *Store) OrchTransfer(ctx Ctx, session string, callsign ...string) (map[s
 			return nil, err
 		}
 		for _, x := range []struct{ id, msg string }{{call, fmt.Sprintf("오케스트레이터를 넘겨받았다 — 열린 배정 %d건", n)}, {old["callsign"].(string), "오케스트레이터가 다른 콜사인으로 넘어갔다 — 배정 · 메시지를 더 보내지 않는다"}} {
-			if _, err := s.EnqueueMessage(tx, ctx, p.ProjectID, "callsign", x.id, "note", map[string]any{"event": "orchestrator_transfer", "text": x.msg}, p.Callsign, "", false, ""); err != nil {
+			if _, err := s.EnqueueMessage(tx, ctx, p.ProjectID, "callsign", x.id, "note", map[string]any{"event": "orchestrator_transfer", "text": x.msg}, p.Callsign, "", false, "", ""); err != nil {
 				return nil, err
 			}
 		}
@@ -297,7 +297,7 @@ func (s *Store) OrchHalt(ctx Ctx, on bool) (map[string]any, error) {
 				return nil, err
 			}
 			for _, id := range woke {
-				if _, err := s.EnqueueMessage(tx, ctx, p.ProjectID, "session", id, "release", map[string]any{"event": "halted", "text": "오케스트레이션이 정지됐다 — 지금 일을 마무리하고 턴을 끝낸다"}, p.Callsign, "", false, ""); err != nil {
+				if _, err := s.EnqueueMessage(tx, ctx, p.ProjectID, "session", id, "release", map[string]any{"event": "halted", "text": "오케스트레이션이 정지됐다 — 지금 일을 마무리하고 턴을 끝낸다"}, p.Callsign, "", false, "", ""); err != nil {
 					return nil, err
 				}
 			}
@@ -387,7 +387,7 @@ func (s *Store) OrchAssign(ctx Ctx, session, taskID, toSession, note, requestID 
 			return nil, err
 		}
 		fromSess, _ := l["session_id"].(string)
-		mid, err := s.EnqueueMessage(tx, ctx, p.ProjectID, "callsign", targetCallsign, "assignment", map[string]any{"task_id": taskID, "title": title, "note": note, "do": "hub_inbox_ack(accept) 로 받고 수행 — 끝나면 hub_report"}, p.Callsign, fromSess, true, taskID)
+		mid, err := s.EnqueueMessage(tx, ctx, p.ProjectID, "callsign", targetCallsign, "assignment", map[string]any{"task_id": taskID, "title": title, "note": note, "do": "hub_inbox_ack(accept) 로 받고 수행 — 끝나면 hub_report"}, p.Callsign, fromSess, true, taskID, "")
 		if err != nil {
 			return nil, err
 		}
@@ -421,7 +421,7 @@ func (s *Store) OrchRecall(ctx Ctx, session, taskID, reason string) (map[string]
 		if err := s.returnOfferedAssignment(tx, ctx, p.ProjectID, taskID, "recall: "+reason); err != nil {
 			return nil, err
 		}
-		if _, err := s.EnqueueMessage(tx, ctx, p.ProjectID, "callsign", callsign, "release", map[string]any{"event": "assignment_recalled", "task_id": taskID, "reason": reason, "text": "배정이 회수됐다 — 이 task 의 일을 멈춘다 (맡은 것은 hub_task_release 로 놓는다)"}, p.Callsign, session, true, taskID); err != nil {
+		if _, err := s.EnqueueMessage(tx, ctx, p.ProjectID, "callsign", callsign, "release", map[string]any{"event": "assignment_recalled", "task_id": taskID, "reason": reason, "text": "배정이 회수됐다 — 이 task 의 일을 멈춘다 (맡은 것은 hub_task_release 로 놓는다)"}, p.Callsign, session, true, taskID, ""); err != nil {
 			return nil, err
 		}
 		return map[string]any{"task_id": taskID, "state": "returned"}, nil
@@ -466,7 +466,7 @@ func (s *Store) OrchMessage(ctx Ctx, session, to, kind string, body any, request
 				return nil, NotFound("세션 · 콜사인이 없어요: " + to)
 			}
 		}
-		mid, err := s.EnqueueMessage(tx, ctx, p.ProjectID, toKind, to, kind, b, p.Callsign, session, true, "")
+		mid, err := s.EnqueueMessage(tx, ctx, p.ProjectID, toKind, to, kind, b, p.Callsign, session, true, "", "")
 		if err != nil {
 			return nil, err
 		}

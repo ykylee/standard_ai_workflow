@@ -48,30 +48,30 @@ func (s *Server) handleUIAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.URL.Path {
 	case "/api/session":
-		payload := map[string]any{"principal": principalSummary(principal), "web_token": s.cfg.WebTokenName != ""}
-		if principal.Kind == "account" {
-			account, err := s.cfg.Store.AccountDetails(principal.Name)
-			if err != nil {
-				writeScreenError(w, err)
-				return
-			}
-			payload["account"] = account
-		} else if principal.Kind == "admin" && principal.AuthMode == "account" {
-			account, err := s.sessionAccount(r, now)
-			if err != nil {
-				writeScreenError(w, err)
-				return
-			}
-			payload["account"] = account
+		account, err := s.sessionAccount(r, now)
+		if err != nil {
+			writeScreenError(w, err)
+			return
 		}
+		payload := map[string]any{"principal": principalSummary(principal), "account": account, "web_token": s.cfg.WebTokenName != ""}
 		writeJSONResponse(w, http.StatusOK, payload)
 	case "/api/projects":
-		pid := ""
-		if principal.Kind == "callsign" {
-			pid = principal.ProjectID
+		account, err := s.sessionAccount(r, now)
+		if err != nil {
+			writeScreenError(w, err)
+			return
 		}
-		if principal.Kind == "account" {
-			ids, err := s.cfg.Store.AccountProjects(principal.Name)
+		if account != nil && principal.Kind == "admin" && principal.AuthMode == "account" {
+			projects, listErr := s.screenProjects("")
+			if listErr != nil {
+				writeScreenError(w, listErr)
+				return
+			}
+			writeJSONResponse(w, http.StatusOK, map[string]any{"projects": projects, "principal": principalSummary(principal), "account": account})
+			return
+		}
+		if account != nil {
+			ids, err := s.cfg.Store.AccountProjects(account.ID)
 			if err != nil {
 				writeScreenError(w, err)
 				return
@@ -85,33 +85,19 @@ func (s *Server) handleUIAPI(w http.ResponseWriter, r *http.Request) {
 				}
 				all = append(all, rows...)
 			}
-			account, err := s.cfg.Store.AccountDetails(principal.Name)
-			if err != nil {
-				writeScreenError(w, err)
-				return
-			}
-			me := principalSummary(principal)
-			if account != nil {
-				me["name"] = account.DisplayName
-			}
-			writeJSONResponse(w, http.StatusOK, map[string]any{"projects": all, "principal": me, "account": account})
+			writeJSONResponse(w, http.StatusOK, map[string]any{"projects": all, "principal": map[string]any{"kind": "account", "name": account.DisplayName}, "account": account})
 			return
+		}
+		pid := ""
+		if principal.Kind == "callsign" {
+			pid = principal.ProjectID
 		}
 		projects, listErr := s.screenProjects(pid)
 		if listErr != nil {
 			writeScreenError(w, listErr)
 			return
 		}
-		payload := map[string]any{"projects": projects, "principal": principalSummary(principal)}
-		if principal.Kind == "admin" && principal.AuthMode == "account" {
-			account, err := s.sessionAccount(r, now)
-			if err != nil {
-				writeScreenError(w, err)
-				return
-			}
-			payload["account"] = account
-		}
-		writeJSONResponse(w, http.StatusOK, payload)
+		writeJSONResponse(w, http.StatusOK, map[string]any{"projects": projects, "principal": principalSummary(principal)})
 	case "/api/accounts":
 		if principal.Kind != "admin" {
 			writeScreenError(w, store.Forbidden(adminOnlyMessage))
@@ -498,6 +484,10 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		return
 	}
 	if len(parts) == 3 && parts[2] == "confirmations" && r.Method == http.MethodGet {
+		if principal.Kind != "callsign" || principal.ProjectID != pid {
+			writeScreenError(w, store.Forbidden("쓰기는 이 프로젝트의 콜사인 토큰으로만 해요 (화면 공용 토큰은 읽기 · 등록만)"))
+			return
+		}
 		result, err := s.cfg.Store.ConfirmationList(store.Ctx{Now: now, Via: "ui", Principal: principal, PublicURL: s.cfg.PublicURL})
 		if err != nil {
 			writeScreenError(w, err)
@@ -512,13 +502,21 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 			writeScreenError(w, err)
 			return
 		}
-		decision, _ := body["decision"].(string)
 		note, _ := body["note"].(string)
 		if _, present := body["note"]; present {
 			if _, ok := body["note"].(string); !ok {
 				writeScreenError(w, store.InvalidField("note", "문자열"))
 				return
 			}
+		}
+		decision, ok := body["decision"].(string)
+		if !ok {
+			writeScreenError(w, store.InvalidField("decision", "approve · reject"))
+			return
+		}
+		if principal.Kind != "callsign" || principal.ProjectID != pid {
+			writeScreenError(w, store.Forbidden("쓰기는 이 프로젝트의 콜사인 토큰으로만 해요 (화면 공용 토큰은 읽기 · 등록만)"))
+			return
 		}
 		result, err := s.cfg.Store.ConfirmationDecide(store.Ctx{Now: now, Via: "ui", Principal: principal, PublicURL: s.cfg.PublicURL}, parts[3], decision, note)
 		if err != nil {
@@ -529,7 +527,12 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		return
 	}
 	if len(parts) == 2 && r.Method == http.MethodGet {
-		result, err := s.screenProjectSummary(pid, projectRows[0], ctx, principal)
+		account, err := s.sessionAccount(r, now)
+		if err != nil {
+			writeScreenError(w, err)
+			return
+		}
+		result, err := s.screenProjectSummary(pid, projectRows[0], ctx, principal, account)
 		if err != nil {
 			writeScreenError(w, err)
 			return
@@ -913,7 +916,7 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 			writeScreenError(w, err)
 			return
 		}
-		ctxWrite := store.Ctx{Now: now, Via: "ui", Principal: principal, PublicURL: s.cfg.PublicURL}
+		ctxWrite := store.Ctx{Now: now, Via: "ui", Principal: principal, PublicURL: requestBaseURL(r)}
 		result, err := s.cfg.Store.RelayInvite(ctxWrite)
 		if err != nil {
 			writeScreenError(w, err)
@@ -1207,7 +1210,8 @@ func (s *Server) screenGuide(pid string, principal *store.Principal) (map[string
 	for pr.Next() {
 		var id, proposalBody, note, by, at, status string
 		var base int
-		var decided, decidedAt, applied sql.NullString
+		var decided, decidedAt sql.NullString
+		var applied sql.NullInt64
 		if err := pr.Scan(&id, &base, &proposalBody, &note, &by, &at, &status, &decided, &decidedAt, &applied); err != nil {
 			pr.Close()
 			return nil, err
@@ -1220,7 +1224,7 @@ func (s *Server) screenGuide(pid string, principal *store.Principal) (map[string
 			item["decided_at"] = decidedAt.String
 		}
 		if applied.Valid {
-			item["applied_version"] = applied.String
+			item["applied_version"] = applied.Int64
 		}
 		proposals = append(proposals, item)
 	}
@@ -1231,12 +1235,12 @@ func (s *Server) screenGuide(pid string, principal *store.Principal) (map[string
 	pr.Close()
 	guideVersion := tools.KitVersion + "+p" + strconv.Itoa(version)
 	canAnswer := principal.Kind == "callsign" && principal.CallsignKind == "human" && principal.HumanApproved && principal.ProjectID == pid
-	return map[string]any{"version": version, "guide_version": guideVersion, "body": body, "history": history, "proposals": proposals, "can_decide": canAnswer && principal.Role == "owner", "can_propose": principal.Kind == "callsign" && principal.ProjectID == pid}, nil
+	return map[string]any{"version": version, "guide_version": guideVersion, "body": body, "history": history, "proposals": proposals, "can_decide": canAnswer, "can_propose": principal.Kind == "callsign" && principal.ProjectID == pid}, nil
 }
 
 func (s *Server) screenWiki(pid string, r *http.Request, ctx store.Ctx) (map[string]any, error) {
 	if q := pytext.Strip(r.URL.Query().Get("q")); q != "" {
-		return s.cfg.Store.KnowledgeSearch(ctx, q, 50, nil, nil, nil, nil)
+		return s.cfg.Store.KnowledgeSearch(ctx, q, queryInt(r, "limit", 50), nil, nil, nil, nil)
 	}
 	return s.cfg.Store.WikiListOf(pid, r.URL.Query().Get("prefix"))
 }
@@ -1329,7 +1333,7 @@ func (s *Server) screenTask(projectID, taskID string, ctx store.Ctx) (map[string
 	return map[string]any{"task": task, "plan": map[string]any{"digest": status["plan_digest"], "claims": claims, "decisions": decisions, "open_decisions": status["open_decisions"], "responses": status["responses"], "has_errors": judge.HasErrorRules(plan), "lint": lint}, "events": events["events"]}, nil
 }
 
-func (s *Server) screenProjectSummary(pid string, project map[string]any, ctx store.Ctx, principal *store.Principal) (map[string]any, error) {
+func (s *Server) screenProjectSummary(pid string, project map[string]any, ctx store.Ctx, principal *store.Principal, account *store.HubAccount) (map[string]any, error) {
 	sessionList, err := s.cfg.Store.SessionList(ctx, "", "")
 	if err != nil {
 		return nil, err
@@ -1381,8 +1385,17 @@ func (s *Server) screenProjectSummary(pid string, project map[string]any, ctx st
 			openDecisionTaskIDs = append(openDecisionTaskIDs, taskID)
 		}
 	}
+	me := principalSummary(principal)
+	if principal.ProjectID != pid {
+		me["can_answer"] = false
+		me["can_manage"] = false
+	}
+	if account != nil {
+		me["auth_mode"] = "account"
+		me["account"] = account
+	}
 	return map[string]any{
-		"project": project, "principal": principalSummary(principal),
+		"project": project, "principal": me,
 		"summary": map[string]any{
 			"open_decision_tasks": len(openDecisionTaskIDs), "open_decision_task_ids": openDecisionTaskIDs, "pending_approvals": pendingApprovals, "unacknowledged": unacknowledged,
 			"open_assignments": openAssignments, "ideas_unread": ideasUnread, "session_counts": sessionList["counts"],
@@ -1502,7 +1515,7 @@ func stringArg(m map[string]any, key string) string {
 func (s *Server) screenPrincipal(r *http.Request, now time.Time) (*store.Principal, error) {
 	token := bearerToken(r.Header)
 	if token != "" {
-		principal, err := s.cfg.Store.Authenticate(token, &now, r.Header.Get("X-Hub-Client"))
+		principal, err := s.cfg.Store.Authenticate(token, &now, "")
 		if err != nil {
 			return nil, err
 		}
@@ -1539,7 +1552,7 @@ func (s *Server) screenPrincipal(r *http.Request, now time.Time) (*store.Princip
 			if admin != nil {
 				return admin, nil
 			}
-			return &store.Principal{Kind: "account", Name: account.ID}, nil
+			return &store.Principal{Kind: "account", Name: account.DisplayName, AccountName: account.Username, AccountLabel: account.DisplayName}, nil
 		}
 	}
 	if s.cfg.WebTokenName != "" {
@@ -1684,20 +1697,26 @@ func (s *Server) screenOrigin(r *http.Request) screenOrigin {
 	return screenOrigin{ok: origin == scheme+"://"+r.Host, secure: scheme == "https", path: "/"}
 }
 
+// requestBaseURL matches Starlette request.base_url for the relay invite command hint.
+func requestBaseURL(r *http.Request) string {
+	scheme := pytext.Strip(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0])
+	if scheme == "" {
+		if scheme = "http"; r.TLS != nil {
+			scheme = "https"
+		}
+	}
+	return scheme + "://" + r.Host
+}
+
 func principalSummary(p *store.Principal) map[string]any {
 	isOwner := p.Kind == "callsign" && p.CallsignKind == "human" && p.HumanApproved && p.Role == "owner"
-	result := map[string]any{
-		"kind": p.Kind, "project_id": p.ProjectID, "callsign": nullableString(p.Callsign),
+	return map[string]any{
+		"kind": p.Kind, "project_id": nullableString(p.ProjectID), "callsign": nullableString(p.Callsign),
 		"callsign_kind": nullableString(p.CallsignKind), "human_approved": p.HumanApproved,
 		"role": nullableString(p.Role), "name": nullableString(p.Name),
 		"can_answer": p.Kind == "callsign" && p.CallsignKind == "human" && p.HumanApproved,
 		"can_manage": isOwner,
 	}
-	if p.AuthMode == "account" {
-		result["auth_mode"] = "account"
-		result["account"] = map[string]any{"id": "", "username": p.AccountName, "display_name": p.AccountLabel}
-	}
-	return result
 }
 
 func nullableString(s string) any {

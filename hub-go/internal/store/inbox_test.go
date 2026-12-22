@@ -36,7 +36,7 @@ func TestInboxListTakeAndAck(t *testing.T) {
 	}
 	var messageID string
 	if _, err := st.WriteTx(func(tx *sql.Tx) (map[string]any, error) {
-		id, err := st.EnqueueMessage(tx, ctx, p.ProjectID, "session", sid, "note", map[string]any{"text": "hello"}, p.Callsign, "", false, "")
+		id, err := st.EnqueueMessage(tx, ctx, p.ProjectID, "session", sid, "note", map[string]any{"text": "hello"}, p.Callsign, "", false, "", "")
 		messageID = id
 		return nil, err
 	}); err != nil {
@@ -70,7 +70,7 @@ func TestInboxListTakeAndAck(t *testing.T) {
 		t.Fatalf("acked inbox=%#v err=%v", listed, err)
 	}
 	if _, err := st.WriteTx(func(tx *sql.Tx) (map[string]any, error) {
-		_, err := st.EnqueueMessage(tx, ctx, p.ProjectID, "session", sid, "note", map[string]any{"text": "late ack"}, p.Callsign, "", false, "")
+		_, err := st.EnqueueMessage(tx, ctx, p.ProjectID, "session", sid, "note", map[string]any{"text": "late ack"}, p.Callsign, "", false, "", "")
 		return nil, err
 	}); err != nil {
 		t.Fatal(err)
@@ -163,7 +163,7 @@ func TestInboxTidyUnacknowledged(t *testing.T) {
 		var id string
 		if _, err := st.WriteTx(func(tx *sql.Tx) (map[string]any, error) {
 			var err error
-			if id, err = st.EnqueueMessage(tx, ctx, p.ProjectID, "session", sid, "note", map[string]any{"text": "x"}, p.Callsign, "", false, ""); err != nil {
+			if id, err = st.EnqueueMessage(tx, ctx, p.ProjectID, "session", sid, "note", map[string]any{"text": "x"}, p.Callsign, "", false, "", ""); err != nil {
 				return nil, err
 			}
 			_, err = tx.Exec("UPDATE inbox_message SET state='unacknowledged' WHERE id=?", id)

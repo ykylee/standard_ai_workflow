@@ -405,7 +405,7 @@ func (s *Store) RelayResult(now time.Time, host *RelayHost, raw any) (map[string
 		if err != nil {
 			return nil, err
 		}
-		if _, err := s.EnqueueMessage(tx, ctx, projectID, toKind, to, "note", map[string]any{"event": "request_" + state, "request": requestID, "result": merged}, "hub", "", false, requestID); err != nil {
+		if _, err := s.EnqueueMessage(tx, ctx, projectID, toKind, to, "note", map[string]any{"event": "request_" + state, "request": requestID, "result": merged}, "hub", "", false, "", requestID); err != nil {
 			return nil, err
 		}
 		return map[string]any{"request": requestID, "state": state}, nil

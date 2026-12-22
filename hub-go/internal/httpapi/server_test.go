@@ -712,6 +712,17 @@ func TestHTTPUIGuideProposeAndDecide(t *testing.T) {
 	if versions != 2 {
 		t.Fatalf("guide versions=%d, want 2", versions)
 	}
+	guideView := doReq(t, srv, http.MethodGet, "/api/projects/"+pid+"/guide", ownerToken, nil, nil)
+	if guideView.Code != http.StatusOK {
+		t.Fatalf("guide view status=%d body=%s", guideView.Code, guideView.Body.String())
+	}
+	var guideSnapshot map[string]any
+	if err := json.Unmarshal(guideView.Body.Bytes(), &guideSnapshot); err != nil {
+		t.Fatal(err)
+	}
+	if first := guideSnapshot["proposals"].([]any)[0].(map[string]any); first["applied_version"] != float64(2) {
+		t.Fatalf("applied_version should be a JSON number: %#v", first)
+	}
 
 	stale := doReq(t, srv, http.MethodPost, "/api/projects/"+pid+"/guide", agentToken, []byte(`{"base_version":1,"body":"stale guide"}`), map[string]string{"Content-Type": "application/json"})
 	if stale.Code != http.StatusConflict {
@@ -806,7 +817,7 @@ func TestHTTPUIOrchestrationRoutes(t *testing.T) {
 	if err := json.Unmarshal(invite.Body.Bytes(), &inviteResult); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := inviteResult["invite"].(string); !ok || !strings.Contains(inviteResult["command"].(string), "http://127.0.0.1:8770") {
+	if _, ok := inviteResult["invite"].(string); !ok || !strings.Contains(inviteResult["command"].(string), "http://example.com") {
 		t.Fatalf("invite result=%#v", inviteResult)
 	}
 	view := doReq(t, srv, http.MethodGet, base, token, nil, nil)
@@ -922,6 +933,13 @@ func TestHTTPRelayRegisterPollResult(t *testing.T) {
 	}
 	if requestState != "done" {
 		t.Fatalf("request state=%q", requestState)
+	}
+	var refTask, refRequest, inboxBody string
+	if err := st.DB().QueryRow("SELECT ref_task,ref_request,body_json FROM inbox_message WHERE project_id=? AND ref_request=?", pid, "SR-0001").Scan(&refTask, &refRequest, &inboxBody); err != nil {
+		t.Fatal(err)
+	}
+	if refTask != "" || refRequest != "SR-0001" || inboxBody != `{"event": "request_done", "request": "SR-0001", "result": {"session": "S-20261122-aabbccdd"}}` {
+		t.Fatalf("relay result inbox ref_task=%q ref_request=%q body=%s", refTask, refRequest, inboxBody)
 	}
 	secondResult := doReq(t, srv, http.MethodPost, "/v1/relay/result", relayToken, []byte(`{"project_id":"`+pid+`","request":"SR-0001","state":"done"}`), nil)
 	if secondResult.Code != http.StatusConflict {

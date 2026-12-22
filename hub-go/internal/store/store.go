@@ -90,7 +90,40 @@ func EncodeJSON(v any) (string, error) {
 	if err := enc.Encode(v); err != nil {
 		return "", err
 	}
-	return strings.TrimRight(buf.String(), "\n"), nil
+	return spaceJSONSeparators(strings.TrimRight(buf.String(), "\n")), nil
+}
+
+// spaceJSONSeparators matches Python json.dumps default separators (", ", ": ") outside strings.
+func spaceJSONSeparators(text string) string {
+	var b strings.Builder
+	b.Grow(len(text) + len(text)/8)
+	inString, escaped := false, false
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		if inString {
+			b.WriteByte(c)
+			if escaped {
+				escaped = false
+			} else if c == '\\' {
+				escaped = true
+			} else if c == '"' {
+				inString = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inString = true
+			b.WriteByte(c)
+		case ',':
+			b.WriteString(", ")
+		case ':':
+			b.WriteString(": ")
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
 }
 
 func MustJSON(v any) string {
@@ -1560,7 +1593,7 @@ func (s *Store) Events(ctx Ctx, targetKind, targetID string, afterSeq, limit int
 	if limit < 1 || limit > 1000 {
 		return nil, InvalidField("limit", "1~1000")
 	}
-	sqlStr := "SELECT seq, project_id, at, callsign, target_kind, target_id, op, before_json, after_json, via, client_version FROM event WHERE project_id = ? AND seq > ?"
+	sqlStr := "SELECT seq, project_id, at, callsign, target_kind, target_id, op, before_json, after_json, via, client_version, environment_id FROM event WHERE project_id = ? AND seq > ?"
 	args := []any{p.ProjectID, afterSeq}
 	if targetKind != "" {
 		sqlStr += " AND target_kind = ?"
@@ -1581,9 +1614,9 @@ func (s *Store) Events(ctx Ctx, targetKind, targetID string, afterSeq, limit int
 	events := make([]map[string]any, 0)
 	for rows.Next() {
 		var seq int
-		var pid, callsign, beforeRaw, afterRaw, clientVer sql.NullString
+		var pid, callsign, beforeRaw, afterRaw, clientVer, envID sql.NullString
 		var at, tk, tid, op, via string
-		if err := rows.Scan(&seq, &pid, &at, &callsign, &tk, &tid, &op, &beforeRaw, &afterRaw, &via, &clientVer); err != nil {
+		if err := rows.Scan(&seq, &pid, &at, &callsign, &tk, &tid, &op, &beforeRaw, &afterRaw, &via, &clientVer, &envID); err != nil {
 			return nil, err
 		}
 		var beforeVal, afterVal any
@@ -1605,6 +1638,10 @@ func (s *Store) Events(ctx Ctx, targetKind, targetID string, afterSeq, limit int
 		if clientVer.Valid {
 			cvVal = clientVer.String
 		}
+		var envVal any
+		if envID.Valid {
+			envVal = envID.String
+		}
 		events = append(events, map[string]any{
 			"seq":            seq,
 			"project_id":     pidVal,
@@ -1617,6 +1654,7 @@ func (s *Store) Events(ctx Ctx, targetKind, targetID string, afterSeq, limit int
 			"after":          afterVal,
 			"via":            via,
 			"client_version": cvVal,
+			"environment_id": envVal,
 		})
 	}
 	return map[string]any{"events": events}, nil

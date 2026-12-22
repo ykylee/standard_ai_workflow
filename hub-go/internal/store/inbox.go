@@ -71,17 +71,14 @@ func inboxView(m inboxMessage) map[string]any {
 
 // EnqueueMessage adds an inbox item inside the caller's transaction.
 func (s *Store) EnqueueMessage(tx *sql.Tx, ctx Ctx, projectID, toKind, toID, kind string, body any,
-	fromCallsign, fromSession string, fromOrchestrator bool, refTask string) (string, error) {
+	fromCallsign, fromSession string, fromOrchestrator bool, refTask, refRequest string) (string, error) {
 	if (toKind != "session" && toKind != "callsign") || (kind != "assignment" && kind != "note" && kind != "release" && kind != "report" && kind != "approval") {
 		return "", InvalidField("to/kind", "모르는 주소 종류 · 메시지 종류")
 	}
 	if err := ScanSecrets(body, "body"); err != nil {
 		return "", err
 	}
-	bodyJSON, err := json.Marshal(body)
-	if err != nil {
-		return "", err
-	}
+	bodyJSON := MustJSON(body)
 	if len(bodyJSON) > inboxBodyMax {
 		return "", &HubError{Status: 413, Code: "payload_too_large", Message: fmt.Sprintf("메시지 본문 상한 %d 바이트", inboxBodyMax), Detail: map[string]any{"limit": inboxBodyMax}}
 	}
@@ -90,9 +87,9 @@ func (s *Store) EnqueueMessage(tx *sql.Tx, ctx Ctx, projectID, toKind, toID, kin
 		return "", err
 	}
 	id := "MSG-" + ctx.Now.Format("20060102") + "-" + hex.EncodeToString(random[:])
-	_, err = tx.Exec(`INSERT INTO inbox_message (project_id,id,to_kind,to_id,from_callsign,from_session,from_orchestrator,kind,
-		body_json,ref_task,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`, projectID, id, toKind, toID, fromCallsign,
-		fromSession, boolInt(fromOrchestrator), kind, string(bodyJSON), refTask, db.FormatISO(ctx.Now))
+	_, err := tx.Exec(`INSERT INTO inbox_message (project_id,id,to_kind,to_id,from_callsign,from_session,from_orchestrator,kind,
+		body_json,ref_task,ref_request,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, projectID, id, toKind, toID, fromCallsign,
+		fromSession, boolInt(fromOrchestrator), kind, bodyJSON, refTask, refRequest, db.FormatISO(ctx.Now))
 	if err != nil {
 		return "", err
 	}
@@ -129,7 +126,7 @@ func (s *Store) returnOfferedAssignment(tx *sql.Tx, ctx Ctx, projectID, taskID, 
 	} else {
 		return err
 	}
-	_, err = s.EnqueueMessage(tx, ctx, projectID, toKind, toID, "note", map[string]any{"event": "assignment_returned", "task_id": taskID, "session": sessionID, "reason": reason}, "hub", "", false, taskID)
+	_, err = s.EnqueueMessage(tx, ctx, projectID, toKind, toID, "note", map[string]any{"event": "assignment_returned", "task_id": taskID, "session": sessionID, "reason": reason}, "hub", "", false, taskID, "")
 	return err
 }
 
@@ -439,10 +436,7 @@ func (s *Store) InboxTake(ctx Ctx, sessionID, via string) (map[string]any, error
 				return nil, err
 			}
 			v := inboxView(m)
-			encoded, err := json.Marshal(v)
-			if err != nil {
-				return nil, err
-			}
+			encoded := MustJSON(v)
 			if len(picked) >= inboxPiggybackMax || (len(picked) > 0 && size+len(encoded) > inboxPiggybackSize) {
 				remaining++
 				continue
@@ -589,11 +583,8 @@ func (s *Store) Report(ctx Ctx, sessionID, taskID, summary, verification, reques
 			return nil, &HubError{Status: 409, Code: "assignment_not_accepted", Message: "이 콜사인이 수락한 배정이 아니에요 — 먼저 hub_inbox_ack(accept)", Detail: map[string]any{"task_id": taskID}}
 		}
 		report := map[string]any{"summary": summary, "verification": verification}
-		reportJSON, err := json.Marshal(report)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := tx.Exec("UPDATE assignment SET state='reported',reported_at=?,report_json=?,version=version+1 WHERE project_id=? AND task_id=? AND state='accepted'", db.FormatISO(ctx.Now), string(reportJSON), p.ProjectID, taskID); err != nil {
+		reportJSON := MustJSON(report)
+		if _, err := tx.Exec("UPDATE assignment SET state='reported',reported_at=?,report_json=?,version=version+1 WHERE project_id=? AND task_id=? AND state='accepted'", db.FormatISO(ctx.Now), reportJSON, p.ProjectID, taskID); err != nil {
 			return nil, err
 		}
 		if err := s.RecordEvent(tx, ctx, &p.ProjectID, "assignment", taskID, "report", map[string]any{"state": "accepted"}, map[string]any{"state": "reported"}, nil); err != nil {
@@ -613,7 +604,7 @@ func (s *Store) Report(ctx Ctx, sessionID, taskID, summary, verification, reques
 			sessVal = sid
 		}
 		body := map[string]any{"task_id": taskID, "callsign": p.Callsign, "session": sessVal, "summary": summary, "verification": verification, "note": "done 은 hub_task_close 의 done 게이트가 판정한다 — 보고가 done 이 아니다"}
-		if _, err := s.EnqueueMessage(tx, ctx, p.ProjectID, toKind, toID, "report", body, p.Callsign, sid, false, taskID); err != nil {
+		if _, err := s.EnqueueMessage(tx, ctx, p.ProjectID, toKind, toID, "report", body, p.Callsign, sid, false, taskID, ""); err != nil {
 			return nil, err
 		}
 		return map[string]any{"task_id": taskID, "state": "reported"}, nil

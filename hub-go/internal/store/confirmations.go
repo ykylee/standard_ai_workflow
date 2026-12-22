@@ -39,7 +39,7 @@ func (s *Store) createConfirmation(tx *sql.Tx, ctx Ctx, p *Principal, title, que
 	}
 	body := map[string]any{"request_type": "agent_confirmation", "title": title, "question": question,
 		"details": details, "requested_by": p.Callsign, "requested_by_session": sessionID, "state": "pending"}
-	id, err := s.EnqueueMessage(tx, ctx, p.ProjectID, "callsign", owner, "approval", body, p.Callsign, sessionID, false, "")
+	id, err := s.EnqueueMessage(tx, ctx, p.ProjectID, "callsign", owner, "approval", body, p.Callsign, sessionID, false, "", "")
 	if err != nil {
 		return "", nil, err
 	}
@@ -175,7 +175,7 @@ func (s *Store) ConfirmationDecide(ctx Ctx, requestID, decision, note string) (m
 		}
 		message, err := s.EnqueueMessage(tx, ctx, p.ProjectID, "callsign", from, "note",
 			map[string]any{"event": "confirmation_result", "request_id": requestID, "decision": decision,
-				"state": state, "title": body["title"], "note": note}, p.Callsign, "", false, "")
+				"state": state, "title": body["title"], "note": note}, p.Callsign, "", false, "", requestID)
 		if err != nil {
 			return nil, err
 		}

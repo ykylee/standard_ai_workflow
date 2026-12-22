@@ -106,9 +106,10 @@ func writeJSONResponse(w http.ResponseWriter, status int, payload any) {
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	_ = enc.Encode(payload)
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	body := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_, _ = w.Write(buf.Bytes())
+	_, _ = w.Write(body)
 }
 
 func bearerToken(h http.Header) string {

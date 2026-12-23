@@ -26,6 +26,27 @@ func expectScreenError(t *testing.T, label string, rec *httptest.ResponseRecorde
 	}
 }
 
+func expectProjectMoved(t *testing.T, label string, rec *httptest.ResponseRecorder, pid, to, message string) {
+	t.Helper()
+	if rec.Code != http.StatusGone {
+		t.Fatalf("%s status=%d want 410 body=%s", label, rec.Code, rec.Body.String())
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("%s invalid JSON: %v body=%s", label, err, rec.Body.String())
+	}
+	if payload["error_code"] != "project_moved" || payload["message"] != message {
+		t.Fatalf("%s payload=%#v body=%s", label, payload, rec.Body.String())
+	}
+	detail, _ := payload["detail"].(map[string]any)
+	if detail["project_id"] != pid || detail["moved_to"] != to {
+		t.Fatalf("%s detail=%#v want project_id=%q moved_to=%q", label, detail, pid, to)
+	}
+	if _, legacy := detail["to"]; legacy {
+		t.Fatalf("%s unexpectedly returned legacy detail.to: %#v", label, detail)
+	}
+}
+
 func doCookieReq(t *testing.T, h http.Handler, method, target, tok, body string, cookie *http.Cookie) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(method, target, strings.NewReader(body))
@@ -173,20 +194,25 @@ func TestHTTPUIProjectPermissionParity(t *testing.T) {
 	missingProject := doReq(t, srv, http.MethodGet, "/api/projects/no-such-project", webToken, nil, nil)
 	expectScreenError(t, "missing project scope", missingProject, http.StatusNotFound, "프로젝트가 없어요: no-such-project")
 
-	// project_moved wins over the token project mismatch check.
+	// project_moved wins over the token project mismatch check, and sealed project tokens get 410 on top-level API routes and tool calls too.
 	movedProject, err := st.RegisterProject(store.Ctx{Now: now, Via: "test"}, "https://github.com/acme/perm-moved", "Perm Moved", "owner-m", "human", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	pidMoved := movedProject["project_id"].(string)
+	tokenMoved := movedProject["token"].(string)
 	if _, err := st.DB().Exec("UPDATE project SET settings_json=? WHERE id=?", `{"moved":{"to":"https://new.example/hub"}}`, pidMoved); err != nil {
 		t.Fatal(err)
 	}
-	movedResp := doReq(t, srv, http.MethodGet, "/api/projects/"+pidMoved, tokenB, nil, nil)
 	wantMovedMessage := "이 프로젝트는 다른 허브로 옮겨졌어요: https://new.example/hub — 환경의 허브 주소를 바꾸고(토큰은 그대로) 새 허브에서 hub_setup_plan 으로 .workflow-hub/env · .mcp.json 을 다시 써요"
-	if movedResp.Code != http.StatusGone || !strings.Contains(movedResp.Body.String(), `"error_code":"project_moved"`) || !strings.Contains(movedResp.Body.String(), `"moved_to":"https://new.example/hub"`) || !strings.Contains(movedResp.Body.String(), wantMovedMessage) {
-		t.Fatalf("moved project status=%d body=%s", movedResp.Code, movedResp.Body.String())
+	movedResp := doReq(t, srv, http.MethodGet, "/api/projects/"+pidMoved, tokenB, nil, nil)
+	expectProjectMoved(t, "moved project path", movedResp, pidMoved, "https://new.example/hub", wantMovedMessage)
+	for _, endpoint := range []string{"/api/session", "/api/projects", "/api/accounts"} {
+		rec := doReq(t, srv, http.MethodGet, endpoint, tokenMoved, nil, nil)
+		expectProjectMoved(t, "sealed top-level "+endpoint, rec, pidMoved, "https://new.example/hub", wantMovedMessage)
 	}
+	toolMoved := doReq(t, srv, http.MethodPost, "/v1/tools/hub_task_list", tokenMoved, []byte(`{}`), jsonHeaders)
+	expectProjectMoved(t, "tool project_moved", toolMoved, pidMoved, "https://new.example/hub", wantMovedMessage)
 
 	// an admin account cookie elevates a bearer callsign token even on another project.
 	adminSession, _, _, err := st.AccountEnroll(tokenA, "hub.admin", "Hub Admin", "long-test-password-123", now)

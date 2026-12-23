@@ -190,8 +190,12 @@ def _measure(label: str) -> None:
             except urllib.error.HTTPError as e:
                 s6 = e.code
             counts_a2 = counts(db_a, pid)
-            ok3 = (s1 == 410 and moved.get("error_code") == "project_moved" and moved["detail"].get("moved_to") == b.base
+            moved_msg = (f"이 프로젝트는 다른 허브로 옮겨졌어요: {b.base} — 환경의 허브 주소를 바꾸고(토큰은 그대로) "
+                         "새 허브에서 hub_setup_plan 으로 .workflow-hub/env · .mcp.json 을 다시 써요")
+            ok3 = (s1 == 410 and moved.get("error_code") == "project_moved" and moved.get("message") == moved_msg
+                   and moved["detail"].get("moved_to") == b.base
                    and s2 == 410 and s3 == 200 and look.get("moved_to") == b.base and s4 == 200 and s5 == 410 and s6 == 410
+                   and cs.get("message") == moved_msg
                    and counts_a2["task"] == counts_a["task"])
             _record("case 3 (봉인 — A 의 도구 · 화면 410 + 새 주소, 조회는 새 주소, 다른 프로젝트 그대로)", ok3,
                     f"{s1}/{moved.get('detail')} {s2} {s3}/{look} {s4} {s5} ui={s6}")

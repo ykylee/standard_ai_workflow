@@ -46,6 +46,23 @@ func (s *Server) handleUIAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if !strings.HasPrefix(r.URL.Path, "/api/projects/") {
+		pid := ""
+		if principal != nil {
+			pid = principal.ProjectID
+		}
+		if pid != "" {
+			moved, movedErr := s.cfg.Store.ProjectMoved(pid)
+			if movedErr != nil {
+				writeScreenError(w, movedErr)
+				return
+			}
+			if moved != "" {
+				writeScreenError(w, projectMovedError(pid, moved))
+				return
+			}
+		}
+	}
 	switch r.URL.Path {
 	case "/api/session":
 		account, err := s.sessionAccount(r, now)
@@ -246,6 +263,15 @@ func (s *Server) screenScopeRows(principal *store.Principal, pid string) ([]map[
 func (s *Server) requireScreenScope(principal *store.Principal, pid string) error {
 	_, err := s.screenScopeRows(principal, pid)
 	return err
+}
+
+func projectMovedError(pid, to string) *store.HubError {
+	return &store.HubError{
+		Status:  http.StatusGone,
+		Code:    "project_moved",
+		Message: "이 프로젝트는 다른 허브로 옮겨졌어요: " + to + " — 환경의 허브 주소를 바꾸고(토큰은 그대로) 새 허브에서 hub_setup_plan 으로 .workflow-hub/env · .mcp.json 을 다시 써요",
+		Detail:  map[string]any{"project_id": pid, "moved_to": to},
+	}
 }
 
 func (s *Server) handleEnvironmentUpdateUIAPI(w http.ResponseWriter, r *http.Request, principal *store.Principal, environmentID string, now time.Time) {
@@ -458,7 +484,7 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		return
 	}
 	if moved != "" {
-		writeScreenError(w, &store.HubError{Status: http.StatusGone, Code: "project_moved", Message: "이 프로젝트는 다른 허브로 옮겨졌어요: " + moved + " — 환경의 허브 주소를 바꾸고(토큰은 그대로) 새 허브에서 hub_setup_plan 으로 .workflow-hub/env · .mcp.json 을 다시 써요", Detail: map[string]any{"project_id": pid, "moved_to": moved}})
+		writeScreenError(w, projectMovedError(pid, moved))
 		return
 	}
 	viewer := &store.Principal{Kind: "viewer", ProjectID: pid, Callsign: principal.Callsign, CallsignKind: principal.CallsignKind, HumanApproved: principal.HumanApproved, Role: principal.Role, Name: principal.Name}

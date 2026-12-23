@@ -441,6 +441,10 @@ func writeScreenNotFound(w http.ResponseWriter) {
 }
 
 func writeScreenInternalServerError(w http.ResponseWriter) {
+	// Python's uncaught ValueError 500 is produced outside the endpoint, without screen/hub headers.
+	for k := range w.Header() {
+		w.Header().Del(k)
+	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusInternalServerError)
 	_, _ = io.WriteString(w, "Internal Server Error")
@@ -1058,17 +1062,17 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 			writeScreenInternalServerError(w)
 			return
 		}
-		afterSeq, ok := screenPlatformInt(afterSeqBig)
-		if !ok {
-			writeScreenInternalServerError(w)
-			return
-		}
 		limitBig, parseErr := queryBigIntValue(r, "limit", 200)
 		if parseErr != nil {
 			writeScreenInternalServerError(w)
 			return
 		}
-		limit, ok := screenPlatformInt(limitBig)
+		limit, limitOK := screenBoundedInt(limitBig, 1, 1000)
+		if !limitOK {
+			writeScreenError(w, store.InvalidField("limit", "1~1000"))
+			return
+		}
+		afterSeq, ok := screenPlatformInt(afterSeqBig)
 		if !ok {
 			writeScreenInternalServerError(w)
 			return
@@ -2100,7 +2104,7 @@ func (s *Server) handleAccountAPI(w http.ResponseWriter, r *http.Request, now ti
 			return
 		}
 		if accountPtr == nil {
-			writeScreenError(w, store.Unauthorized("허브 계정 세션이 만료됐어요"))
+			writeScreenError(w, store.Unauthorized("허브 계정에 로그인해야 콜사인을 연결할 수 있어요"))
 			return
 		}
 		linked, linkErr := s.cfg.Store.AccountLink(accountPtr.ID, bearerToken(r.Header), now)
@@ -2118,7 +2122,7 @@ func (s *Server) handleAccountAPI(w http.ResponseWriter, r *http.Request, now ti
 		}
 		joiner, joinErr := s.cfg.Store.AccountBySession(cookie.Value, now)
 		if joinErr == nil && joiner == nil {
-			joinErr = store.Unauthorized("허브 계정 세션이 만료됐어요")
+			joinErr = store.Unauthorized("허브 계정에 로그인해야 프로젝트에 참여할 수 있어요")
 		}
 		if joinErr != nil {
 			writeScreenError(w, joinErr)

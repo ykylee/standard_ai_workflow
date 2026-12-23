@@ -89,8 +89,13 @@ func New(cfg Config) *Server {
 	return s
 }
 
-// ServeHTTP dispatches HTTP requests via ServeMux.
+// ServeHTTP dispatches HTTP requests via ServeMux. API paths bypass ServeMux so its automatic
+// path-cleaning redirect does not replace Python Starlette's trailing-slash 307/404 behavior.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/") {
+		s.handleUIAPI(w, r)
+		return
+	}
 	s.mux.ServeHTTP(w, r)
 }
 

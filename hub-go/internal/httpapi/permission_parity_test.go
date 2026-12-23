@@ -358,6 +358,10 @@ func TestHTTPUIRouteEdgeParity(t *testing.T) {
 		{http.MethodGet, "/api/projects/", "http://example.com/api/projects"},
 		{http.MethodGet, "/api/projects/" + pid + "/", "http://example.com/api/projects/" + pid},
 		{http.MethodGet, "/api/projects/" + pid + "/tasks/?limit=5", "http://example.com/api/projects/" + pid + "/tasks?limit=5"},
+		{http.MethodGet, "/api/session//", "http://example.com/api/session"},
+		{http.MethodPost, "/api/session//", "http://example.com/api/session"},
+		{http.MethodHead, "/api/session///", "http://example.com/api/session"},
+		{http.MethodGet, "/api/projects/" + pid + "/tasks//?limit=5", "http://example.com/api/projects/" + pid + "/tasks?limit=5"},
 		{http.MethodPost, "/api/account/login/", "http://example.com/api/account/login"},
 	} {
 		rec := doReq(t, srv, tc.method, tc.path, token, nil, nil)
@@ -369,7 +373,7 @@ func TestHTTPUIRouteEdgeParity(t *testing.T) {
 		}
 	}
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
-		for _, path := range []string{"/api", "/api/"} {
+		for _, path := range []string{"/api", "/api/", "/api//", "/api//session", "/api//projects/" + pid + "/tasks"} {
 			rec := doReq(t, srv, method, path, token, nil, nil)
 			if rec.Code != http.StatusNotFound || strings.TrimSpace(rec.Body.String()) != "Not Found" || rec.Header().Get("Location") != "" || !strings.Contains(rec.Header().Get("Content-Type"), "text/plain") {
 				t.Fatalf("%s %s status=%d body=%q location=%q content-type=%q", method, path, rec.Code, rec.Body.String(), rec.Header().Get("Location"), rec.Header().Get("Content-Type"))
@@ -423,11 +427,17 @@ func TestHTTPUIRouteEdgeParity(t *testing.T) {
 			t.Fatalf("events query %s status=%d body=%s", query, rec.Code, rec.Body.String())
 		}
 	}
-	for _, query := range []string{"after_seq=abc", "after_seq=1__0", "after_seq=%1C2", "limit=999999999999999999999999999999"} {
+	for _, query := range []string{"after_seq=abc", "after_seq=1__0", "after_seq=%1C2", "after_seq=999999999999999999999999999999"} {
 		rec := doReq(t, srv, http.MethodGet, "/api/projects/"+pid+"/events?"+query, token, nil, nil)
 		if rec.Code != http.StatusInternalServerError || strings.TrimSpace(rec.Body.String()) != "Internal Server Error" || !strings.Contains(rec.Header().Get("Content-Type"), "text/plain") {
 			t.Fatalf("events invalid %s status=%d body=%q content-type=%q", query, rec.Code, rec.Body.String(), rec.Header().Get("Content-Type"))
 		}
+		if rec.Header().Get("Content-Security-Policy") != "" || rec.Header().Get("X-Hub-Version") != "" {
+			t.Fatalf("events invalid %s carried endpoint headers: %#v", query, rec.Header())
+		}
+	}
+	for _, query := range []string{"limit=0", "limit=1001", "limit=999999999999999999999999999999", "limit=999999999999999999999999999999&after_seq=999999999999999999999999999999"} {
+		expectScreenError(t, "events limit range "+query, doReq(t, srv, http.MethodGet, "/api/projects/"+pid+"/events?"+query, token, nil, nil), http.StatusBadRequest, "limit: 1~1000")
 	}
 	for _, query := range []string{"q=x&limit=1_0", "q=x&limit=%D9%A1", "q=x&limit=%EF%BC%92", "q=x&limit=999999999999999999999999999999"} {
 		rec := doReq(t, srv, http.MethodGet, "/api/projects/"+pid+"/wiki?"+query, token, nil, nil)
@@ -480,6 +490,18 @@ func TestHTTPUIRouteEdgeParity(t *testing.T) {
 	} {
 		rec := doReq(t, srv, http.MethodPost, "/api/projects/"+pid+"/guide", token, []byte(tc.body), jsonHeaders)
 		expectScreenError(t, "project JSON "+tc.body, rec, http.StatusBadRequest, tc.message)
+	}
+	for _, tc := range []struct{ path, message string }{
+		{"/api/account/link", "허브 계정에 로그인해야 콜사인을 연결할 수 있어요"},
+		{"/api/account/join", "허브 계정에 로그인해야 프로젝트에 참여할 수 있어요"},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8770"+tc.path, strings.NewReader("{}"))
+		req.Header.Set("Origin", "http://127.0.0.1:8770")
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(&http.Cookie{Name: "workflow_hub_session", Value: ""})
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		expectScreenError(t, "account empty cookie "+tc.path, rec, http.StatusUnauthorized, tc.message)
 	}
 
 	owner, err := st.Authenticate(token, &now, "test")

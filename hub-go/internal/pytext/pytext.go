@@ -78,12 +78,28 @@ func ParseInt(s string) (*big.Int, error) {
 	return n, nil
 }
 
+// Unicode 16.0 Nd blocks not yet present in Go 1.26's unicode 15.0.0 table (Python 3.14 uses 16.0.0).
+var unicode16DecimalRanges = []struct{ lo, hi rune }{
+	{0x10D40, 0x10D49}, // Garay
+	{0x116D0, 0x116E3}, // Myanmar Pao (two digit sets)
+	{0x11BF0, 0x11BF9}, // Sunuwar
+	{0x16130, 0x16139}, // Gurung Khema
+	{0x16D70, 0x16D79}, // Kirat Rai
+	{0x1CCF0, 0x1CCF9}, // Outlined digits
+	{0x1E5F1, 0x1E5FA}, // Ol Onal
+}
+
 func decimalDigitValue(r rune) (int, bool) {
 	if r < 0x80 {
 		if r >= '0' && r <= '9' {
 			return int(r - '0'), true
 		}
 		return 0, false
+	}
+	for _, rg := range unicode16DecimalRanges {
+		if r >= rg.lo && r <= rg.hi {
+			return int(r-rg.lo) % 10, true
+		}
 	}
 	for _, rg := range unicode.Nd.R16 {
 		if r < rune(rg.Lo) || r > rune(rg.Hi) {

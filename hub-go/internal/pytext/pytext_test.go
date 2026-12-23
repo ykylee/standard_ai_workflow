@@ -49,6 +49,24 @@ func TestParseIntMatchesPython(t *testing.T) {
 	}
 }
 
+func TestParseIntUnicode16DecimalDigits(t *testing.T) {
+	for _, rg := range []struct{ lo, hi rune }{
+		{0x10D40, 0x10D49}, {0x116D0, 0x116E3}, {0x11BF0, 0x11BF9}, {0x16130, 0x16139},
+		{0x16D70, 0x16D79}, {0x1CCF0, 0x1CCF9}, {0x1E5F1, 0x1E5FA},
+	} {
+		for r := rg.lo; r <= rg.hi; r++ {
+			want := int(r-rg.lo) % 10
+			got, err := ParseInt(string(r))
+			if err != nil {
+				t.Fatalf("ParseInt(U+%04X) error: %v", r, err)
+			}
+			if got.Int64() != int64(want) {
+				t.Fatalf("ParseInt(U+%04X) = %s, want %d", r, got, want)
+			}
+		}
+	}
+}
+
 func TestParseIntAllDecimalDigitBlocks(t *testing.T) {
 	block := func(lo, hi rune, stride int) {
 		for r, want := lo, 0; r <= hi; r, want = r+rune(stride), want+1 {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net/http"
 	"net/url"
 	"sort"
@@ -22,14 +23,12 @@ import (
 )
 
 func (s *Server) handleUIAPI(w http.ResponseWriter, r *http.Request) {
-	for k, v := range screenHeaders {
-		w.Header().Set(k, v)
-	}
-	w.Header().Set("Cache-Control", "no-store")
-	s.writeHubHeaders(w)
-	now := s.cfg.Clock().UTC().Truncate(time.Second)
 	route := matchScreenAPIRoute(r.URL.Path, r.Method)
 	if !route.known {
+		if target, ok := screenTrailingSlashTarget(r.URL.Path); ok {
+			writeScreenRedirect(w, r, target)
+			return
+		}
 		writeScreenNotFound(w)
 		return
 	}
@@ -37,8 +36,16 @@ func (s *Server) handleUIAPI(w http.ResponseWriter, r *http.Request) {
 		writeScreenMethodNotAllowed(w, route.allow)
 		return
 	}
+	now := s.cfg.Clock().UTC().Truncate(time.Second)
+	for k, v := range screenHeaders {
+		w.Header().Set(k, v)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	s.writeHubHeaders(w)
 	if r.Method == http.MethodHead {
-		w = screenHeadWriter{ResponseWriter: w}
+		hw := &screenHeadWriter{ResponseWriter: w}
+		defer hw.finish()
+		w = hw
 		r.Method = http.MethodGet
 	}
 	if route.body {
@@ -52,7 +59,7 @@ func (s *Server) handleUIAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodPost && bearerToken(r.Header) == "" {
-		if _, cookieErr := r.Cookie("workflow_hub_session"); cookieErr == nil && !s.screenOrigin(r).ok {
+		if cookie, cookieErr := r.Cookie("workflow_hub_session"); cookieErr == nil && cookie.Value != "" && !s.screenOrigin(r).ok {
 			writeScreenError(w, &store.HubError{Status: http.StatusForbidden, Code: "origin_mismatch", Message: "같은 출처의 브라우저 요청만 허용해요"})
 			return
 		}
@@ -439,10 +446,59 @@ func writeScreenInternalServerError(w http.ResponseWriter) {
 	_, _ = io.WriteString(w, "Internal Server Error")
 }
 
-type screenHeadWriter struct{ http.ResponseWriter }
+func screenTrailingSlashTarget(path string) (string, bool) {
+	if path == "/" || !strings.HasSuffix(path, "/") {
+		return "", false
+	}
+	target := strings.TrimRight(path, "/")
+	if target == "" {
+		return "", false
+	}
+	for i := range screenAPIRoutes {
+		if _, ok := screenPatternMatch(screenAPIRoutes[i].pattern, target); ok {
+			return target, true
+		}
+	}
+	return "", false
+}
 
-func (w screenHeadWriter) Write(p []byte) (int, error) {
-	return len(p), nil
+func writeScreenRedirect(w http.ResponseWriter, r *http.Request, targetPath string) {
+	location := requestBaseURL(r) + (&url.URL{Path: targetPath}).EscapedPath()
+	if r.URL.RawQuery != "" {
+		location += "?" + r.URL.RawQuery
+	}
+	w.Header().Set("Location", location)
+	w.Header().Set("Content-Length", "0")
+	w.WriteHeader(http.StatusTemporaryRedirect)
+}
+
+type screenHeadWriter struct {
+	http.ResponseWriter
+	status      int
+	wroteHeader bool
+	body        bytes.Buffer
+}
+
+func (w *screenHeadWriter) WriteHeader(status int) {
+	if !w.wroteHeader {
+		w.status = status
+		w.wroteHeader = true
+	}
+}
+
+func (w *screenHeadWriter) Write(p []byte) (int, error) {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.body.Write(p)
+}
+
+func (w *screenHeadWriter) finish() {
+	if !w.wroteHeader {
+		w.status = http.StatusOK
+	}
+	w.ResponseWriter.Header().Set("Content-Length", strconv.Itoa(w.body.Len()))
+	w.ResponseWriter.WriteHeader(w.status)
 }
 
 func (s *Server) handleEnvironmentUpdateUIAPI(w http.ResponseWriter, r *http.Request, principal *store.Principal, environmentID string, now time.Time) {
@@ -778,14 +834,24 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		if !requireRead() {
 			return
 		}
-		limit, parseErr := queryIntValue(r, "limit", 25)
+		limitBig, parseErr := queryBigIntValue(r, "limit", 25)
 		if parseErr != nil {
 			writeScreenError(w, store.InvalidField("limit", "limit · offset 는 정수여야 해요"))
 			return
 		}
-		offset, parseErr := queryIntValue(r, "offset", 0)
+		offsetBig, parseErr := queryBigIntValue(r, "offset", 0)
 		if parseErr != nil {
 			writeScreenError(w, store.InvalidField("limit", "limit · offset 는 정수여야 해요"))
+			return
+		}
+		limit, limitOK := screenBoundedInt(limitBig, 1, 100)
+		if !limitOK {
+			writeScreenError(w, store.InvalidField("limit", "1~100"))
+			return
+		}
+		offset, offsetOK := screenBoundedInt(offsetBig, 0, 1_000_000)
+		if !offsetOK {
+			writeScreenError(w, store.InvalidField("offset", "0~1000000"))
 			return
 		}
 		filters := map[string]string{}
@@ -987,13 +1053,23 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		if !requireRead() {
 			return
 		}
-		afterSeq, parseErr := queryIntValue(r, "after_seq", 0)
+		afterSeqBig, parseErr := queryBigIntValue(r, "after_seq", 0)
 		if parseErr != nil {
 			writeScreenInternalServerError(w)
 			return
 		}
-		limit, parseErr := queryIntValue(r, "limit", 200)
+		afterSeq, ok := screenPlatformInt(afterSeqBig)
+		if !ok {
+			writeScreenInternalServerError(w)
+			return
+		}
+		limitBig, parseErr := queryBigIntValue(r, "limit", 200)
 		if parseErr != nil {
+			writeScreenInternalServerError(w)
+			return
+		}
+		limit, ok := screenPlatformInt(limitBig)
+		if !ok {
 			writeScreenInternalServerError(w)
 			return
 		}
@@ -1256,11 +1332,12 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		}
 		query := r.URL.Query()
 		if rawQ := query.Get("q"); pytext.Strip(rawQ) != "" {
-			limit, parseErr := queryIntValue(r, "limit", 50)
+			limitBig, parseErr := queryBigIntValue(r, "limit", 50)
 			if parseErr != nil {
 				writeScreenInternalServerError(w)
 				return
 			}
+			limit := screenClampedInt(limitBig, 1, 100)
 			result, err := s.cfg.Store.KnowledgeSearch(ctx, rawQ, limit, nil, nil, nil, nil)
 			if err != nil {
 				writeScreenError(w, err)
@@ -1611,24 +1688,41 @@ func readScreenJSONRaw(r *http.Request) ([]byte, error) {
 	return raw, nil
 }
 
-func parseScreenJSON(raw []byte) (map[string]any, error) {
+// decodeScreenJSON reports the parsed object, or whether the body was invalid JSON syntax
+// (as opposed to valid JSON that is not an object, which callers report with a different message).
+func decodeScreenJSON(raw []byte) (map[string]any, bool, bool) {
 	if !utf8.Valid(raw) {
-		return nil, &store.HubError{Status: http.StatusBadRequest, Code: "invalid_json", Message: "본문이 올바른 JSON이 아니에요"}
+		return nil, false, true
 	}
 	if len(pytext.Strip(string(raw))) == 0 {
-		return map[string]any{}, nil
+		return map[string]any{}, true, false
 	}
-	var body map[string]any
+	var decoded any
 	dec := json.NewDecoder(strings.NewReader(string(raw)))
 	dec.UseNumber()
-	if err := dec.Decode(&body); err != nil || body == nil {
-		return nil, &store.HubError{Status: http.StatusBadRequest, Code: "invalid_json", Message: "본문은 JSON 객체예요"}
+	if err := dec.Decode(&decoded); err != nil {
+		return nil, false, true
 	}
 	var extra any
 	if err := dec.Decode(&extra); err != io.EOF {
-		return nil, &store.HubError{Status: http.StatusBadRequest, Code: "invalid_json", Message: "본문은 JSON 객체예요"}
+		return nil, false, true
 	}
-	return body, nil
+	body, ok := decoded.(map[string]any)
+	if !ok {
+		return nil, false, false
+	}
+	return body, true, false
+}
+
+func parseScreenJSON(raw []byte) (map[string]any, error) {
+	body, ok, syntax := decodeScreenJSON(raw)
+	if ok {
+		return body, nil
+	}
+	if syntax {
+		return nil, &store.HubError{Status: http.StatusBadRequest, Code: "invalid_json", Message: "본문이 올바른 JSON이 아니에요"}
+	}
+	return nil, &store.HubError{Status: http.StatusBadRequest, Code: "invalid_json", Message: "본문은 JSON 객체예요"}
 }
 
 func prevalidateScreenJSONBody(r *http.Request) error {
@@ -1637,8 +1731,14 @@ func prevalidateScreenJSONBody(r *http.Request) error {
 		return err
 	}
 	r.Body = io.NopCloser(bytes.NewReader(raw))
-	_, err = parseScreenJSON(raw)
-	return err
+	_, ok, syntax := decodeScreenJSON(raw)
+	if ok {
+		return nil
+	}
+	if syntax {
+		return &store.HubError{Status: http.StatusBadRequest, Code: "invalid_json", Message: "본문이 JSON 이 아니에요"}
+	}
+	return &store.HubError{Status: http.StatusBadRequest, Code: "invalid_json", Message: "본문은 JSON 객체예요"}
 }
 
 func readScreenJSON(r *http.Request) (map[string]any, error) {
@@ -1861,16 +1961,41 @@ func (s *Server) screenCallsignBoard(projectID string) (map[string]any, error) {
 	return map[string]any{"guide_current": currentGuide, "callsigns": callsigns}, nil
 }
 
-func queryIntValue(r *http.Request, key string, fallback int) (int, error) {
+func queryBigIntValue(r *http.Request, key string, fallback int) (*big.Int, error) {
 	value := r.URL.Query().Get(key)
 	if value == "" {
-		return fallback, nil
+		return big.NewInt(int64(fallback)), nil
 	}
-	n, err := strconv.Atoi(strings.TrimSpace(value))
-	if err != nil {
-		return 0, err
+	return pytext.ParseInt(value)
+}
+
+func screenBoundedInt(n *big.Int, lo, hi int) (int, bool) {
+	if n.Cmp(big.NewInt(int64(lo))) < 0 || n.Cmp(big.NewInt(int64(hi))) > 0 {
+		return 0, false
 	}
-	return n, nil
+	return screenPlatformInt(n)
+}
+
+func screenClampedInt(n *big.Int, lo, hi int) int {
+	if n.Cmp(big.NewInt(int64(lo))) < 0 {
+		return lo
+	}
+	if n.Cmp(big.NewInt(int64(hi))) > 0 {
+		return hi
+	}
+	v, _ := screenPlatformInt(n)
+	return v
+}
+
+func screenPlatformInt(n *big.Int) (int, bool) {
+	if !n.IsInt64() {
+		return 0, false
+	}
+	v := n.Int64()
+	if int64(int(v)) != v {
+		return 0, false
+	}
+	return int(v), true
 }
 
 func stringArg(m map[string]any, key string) string {
@@ -1935,12 +2060,12 @@ func (s *Server) screenPrincipal(r *http.Request, now time.Time) (*store.Princip
 
 func (s *Server) handleAccountAPI(w http.ResponseWriter, r *http.Request, now time.Time) {
 	if r.Method != http.MethodPost {
-		writeJSONResponse(w, http.StatusMethodNotAllowed, map[string]any{"error_code": "method_not_allowed", "message": "POST 만 지원해요"})
+		writeJSONResponse(w, http.StatusMethodNotAllowed, map[string]any{"error_code": "method_not_allowed", "message": "POST 만 지원해요", "detail": map[string]any{}})
 		return
 	}
 	origin := s.screenOrigin(r)
 	if !origin.ok {
-		writeJSONResponse(w, http.StatusForbidden, map[string]any{"error_code": "origin_mismatch", "message": "같은 출처의 브라우저 요청만 허용해요"})
+		writeJSONResponse(w, http.StatusForbidden, map[string]any{"error_code": "origin_mismatch", "message": "같은 출처의 브라우저 요청만 허용해요", "detail": map[string]any{}})
 		return
 	}
 	body, err := readScreenJSON(r)
@@ -2011,7 +2136,7 @@ func (s *Server) handleAccountAPI(w http.ResponseWriter, r *http.Request, now ti
 			err = s.cfg.Store.AccountLogout(c.Value, now)
 		}
 	default:
-		writeJSONResponse(w, http.StatusNotFound, map[string]any{"error_code": "not_found", "message": "계정 API 경로가 없어요"})
+		writeJSONResponse(w, http.StatusNotFound, map[string]any{"error_code": "not_found", "message": "계정 API 경로가 없어요", "detail": map[string]any{}})
 		return
 	}
 	if err != nil {

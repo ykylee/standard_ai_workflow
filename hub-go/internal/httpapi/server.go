@@ -73,6 +73,7 @@ func New(cfg Config) *Server {
 	s.mux.HandleFunc("GET /ui", s.handleUIRedirect)
 	s.mux.HandleFunc("GET /ui/", s.handleUIStatic)
 	s.mux.HandleFunc("GET /ui/{name}", s.handleUIStatic)
+	s.mux.HandleFunc("/api", s.handleUIAPI)
 	s.mux.HandleFunc("/api/", s.handleUIAPI)
 	s.mux.HandleFunc("GET /v1/bootstrap/hub_client.py", s.handleHubClientPy)
 	s.mux.HandleFunc("POST /v1/environments/register", s.handleEnvironmentRegister)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -334,5 +335,200 @@ func TestHTTPUIRouteMethodBodyQueryAndUnknownParity(t *testing.T) {
 	unknownSub := doReq(t, srv, http.MethodGet, "/api/projects/"+pid+"/no-such-subroute", token, nil, nil)
 	if unknownSub.Code != http.StatusNotFound || strings.TrimSpace(unknownSub.Body.String()) != "Not Found" {
 		t.Fatalf("unknown project route status=%d body=%q", unknownSub.Code, unknownSub.Body.String())
+	}
+}
+
+func TestHTTPUIRouteEdgeParity(t *testing.T) {
+	srv, st := newTestServer(t)
+	now := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
+	project, err := st.RegisterProject(store.Ctx{Now: now, Via: "test"}, "https://github.com/acme/edge-parity", "Edge Parity", "owner-a", "human", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid := project["project_id"].(string)
+	token := project["token"].(string)
+	jsonHeaders := map[string]string{"Content-Type": "application/json"}
+
+	for _, tc := range []struct {
+		method, path, location string
+	}{
+		{http.MethodGet, "/api/session/", "http://example.com/api/session"},
+		{http.MethodPost, "/api/session/", "http://example.com/api/session"},
+		{http.MethodHead, "/api/session/", "http://example.com/api/session"},
+		{http.MethodGet, "/api/projects/", "http://example.com/api/projects"},
+		{http.MethodGet, "/api/projects/" + pid + "/", "http://example.com/api/projects/" + pid},
+		{http.MethodGet, "/api/projects/" + pid + "/tasks/?limit=5", "http://example.com/api/projects/" + pid + "/tasks?limit=5"},
+		{http.MethodPost, "/api/account/login/", "http://example.com/api/account/login"},
+	} {
+		rec := doReq(t, srv, tc.method, tc.path, token, nil, nil)
+		if rec.Code != http.StatusTemporaryRedirect || rec.Header().Get("Location") != tc.location || rec.Header().Get("Content-Length") != "0" {
+			t.Fatalf("redirect %s %s status=%d location=%q content-length=%q body=%q", tc.method, tc.path, rec.Code, rec.Header().Get("Location"), rec.Header().Get("Content-Length"), rec.Body.String())
+		}
+		if rec.Header().Get("Content-Security-Policy") != "" || rec.Header().Get("X-Hub-Version") != "" {
+			t.Fatalf("routing redirect %s %s carried endpoint headers", tc.method, tc.path)
+		}
+	}
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		for _, path := range []string{"/api", "/api/"} {
+			rec := doReq(t, srv, method, path, token, nil, nil)
+			if rec.Code != http.StatusNotFound || strings.TrimSpace(rec.Body.String()) != "Not Found" || rec.Header().Get("Location") != "" || !strings.Contains(rec.Header().Get("Content-Type"), "text/plain") {
+				t.Fatalf("%s %s status=%d body=%q location=%q content-type=%q", method, path, rec.Code, rec.Body.String(), rec.Header().Get("Location"), rec.Header().Get("Content-Type"))
+			}
+		}
+	}
+	for _, path := range []string{"/api/session", "/api/projects", "/api/projects/" + pid + "/tasks", "/api/projects/" + pid + "/guide"} {
+		get := doReq(t, srv, http.MethodGet, path, token, nil, nil)
+		head := doReq(t, srv, http.MethodHead, path, token, nil, nil)
+		if head.Code != get.Code || head.Body.Len() != 0 || head.Header().Get("Content-Length") != strconv.Itoa(get.Body.Len()) {
+			t.Fatalf("HEAD %s status=%d body=%q content-length=%q; GET status=%d length=%d", path, head.Code, head.Body.String(), head.Header().Get("Content-Length"), get.Code, get.Body.Len())
+		}
+	}
+
+	for _, tc := range []struct {
+		query         string
+		limit, offset int
+	}{
+		{"limit=1_0", 10, 0},
+		{"limit=%2B2&offset=%D9%A1", 2, 1},
+		{"limit=%EF%BC%92", 2, 0},
+		{"limit=%203%20", 3, 0},
+		{"limit=0_1&offset=1_0", 1, 10},
+	} {
+		rec := doReq(t, srv, http.MethodGet, "/api/projects/"+pid+"/tasks?"+tc.query, token, nil, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("tasks query %s status=%d body=%s", tc.query, rec.Code, rec.Body.String())
+		}
+		var out struct {
+			Limit  int `json:"limit"`
+			Offset int `json:"offset"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("tasks query %s JSON: %v", tc.query, err)
+		}
+		if out.Limit != tc.limit || out.Offset != tc.offset {
+			t.Fatalf("tasks query %s limit=%d offset=%d want %d/%d", tc.query, out.Limit, out.Offset, tc.limit, tc.offset)
+		}
+	}
+	for _, query := range []string{"limit=1__0", "limit=_1", "limit=1_", "limit=%1C2"} {
+		rec := doReq(t, srv, http.MethodGet, "/api/projects/"+pid+"/tasks?"+query, token, nil, nil)
+		expectScreenError(t, "tasks invalid int "+query, rec, http.StatusBadRequest, "limit: limit · offset 는 정수여야 해요")
+	}
+	expectScreenError(t, "tasks huge limit", doReq(t, srv, http.MethodGet, "/api/projects/"+pid+"/tasks?limit=999999999999999999999999999999", token, nil, nil), http.StatusBadRequest, "limit: 1~100")
+	expectScreenError(t, "tasks huge offset", doReq(t, srv, http.MethodGet, "/api/projects/"+pid+"/tasks?offset=999999999999999999999999999999", token, nil, nil), http.StatusBadRequest, "offset: 0~1000000")
+	expectScreenError(t, "tasks negative limit", doReq(t, srv, http.MethodGet, "/api/projects/"+pid+"/tasks?limit=-1", token, nil, nil), http.StatusBadRequest, "limit: 1~100")
+
+	for _, query := range []string{"after_seq=1_0&limit=1_0", "after_seq=%D9%A1", "after_seq=%203%20"} {
+		rec := doReq(t, srv, http.MethodGet, "/api/projects/"+pid+"/events?"+query, token, nil, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("events query %s status=%d body=%s", query, rec.Code, rec.Body.String())
+		}
+	}
+	for _, query := range []string{"after_seq=abc", "after_seq=1__0", "after_seq=%1C2", "limit=999999999999999999999999999999"} {
+		rec := doReq(t, srv, http.MethodGet, "/api/projects/"+pid+"/events?"+query, token, nil, nil)
+		if rec.Code != http.StatusInternalServerError || strings.TrimSpace(rec.Body.String()) != "Internal Server Error" || !strings.Contains(rec.Header().Get("Content-Type"), "text/plain") {
+			t.Fatalf("events invalid %s status=%d body=%q content-type=%q", query, rec.Code, rec.Body.String(), rec.Header().Get("Content-Type"))
+		}
+	}
+	for _, query := range []string{"q=x&limit=1_0", "q=x&limit=%D9%A1", "q=x&limit=%EF%BC%92", "q=x&limit=999999999999999999999999999999"} {
+		rec := doReq(t, srv, http.MethodGet, "/api/projects/"+pid+"/wiki?"+query, token, nil, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("wiki query %s status=%d body=%s", query, rec.Code, rec.Body.String())
+		}
+	}
+
+	emptyCookieReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8770/api/projects/"+pid+"/guide", strings.NewReader("{}"))
+	emptyCookieReq.Header.Set("Content-Type", "application/json")
+	emptyCookieReq.Header.Set("Origin", "https://evil.example")
+	emptyCookieReq.AddCookie(&http.Cookie{Name: "workflow_hub_session", Value: ""})
+	emptyCookieRec := httptest.NewRecorder()
+	srv.ServeHTTP(emptyCookieRec, emptyCookieReq)
+	expectScreenError(t, "empty session cookie skips origin check", emptyCookieRec, http.StatusUnauthorized, "토큰이 없어요 — 화면 공용 토큰이 꺼져 있어요. 콜사인 토큰을 넣어요")
+	fakeCookieReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8770/api/projects/"+pid+"/guide", strings.NewReader("{}"))
+	fakeCookieReq.Header.Set("Content-Type", "application/json")
+	fakeCookieReq.Header.Set("Origin", "https://evil.example")
+	fakeCookieReq.AddCookie(&http.Cookie{Name: "workflow_hub_session", Value: "bogus"})
+	fakeCookieRec := httptest.NewRecorder()
+	srv.ServeHTTP(fakeCookieRec, fakeCookieReq)
+	expectScreenError(t, "non-empty session cookie checks origin", fakeCookieRec, http.StatusForbidden, "같은 출처의 브라우저 요청만 허용해요")
+
+	noOriginReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8770/api/account/login", strings.NewReader("{}"))
+	noOriginReq.Header.Set("Content-Type", "application/json")
+	noOriginRec := httptest.NewRecorder()
+	srv.ServeHTTP(noOriginRec, noOriginReq)
+	expectScreenError(t, "account login missing origin", noOriginRec, http.StatusForbidden, "같은 출처의 브라우저 요청만 허용해요")
+	var originPayload map[string]any
+	if err := json.Unmarshal(noOriginRec.Body.Bytes(), &originPayload); err != nil {
+		t.Fatalf("account origin payload: %v", err)
+	}
+	if detail, ok := originPayload["detail"].(map[string]any); !ok || len(detail) != 0 {
+		t.Fatalf("account origin detail=%#v want empty object", originPayload["detail"])
+	}
+	for _, tc := range []struct{ body, message string }{
+		{"{bad", "본문이 올바른 JSON이 아니에요"},
+		{"[]", "본문은 JSON 객체예요"},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8770/api/account/login", strings.NewReader(tc.body))
+		req.Header.Set("Origin", "http://127.0.0.1:8770")
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		expectScreenError(t, "account JSON "+tc.body, rec, http.StatusBadRequest, tc.message)
+	}
+	for _, tc := range []struct{ body, message string }{
+		{"{bad", "본문이 JSON 이 아니에요"},
+		{"[]", "본문은 JSON 객체예요"},
+	} {
+		rec := doReq(t, srv, http.MethodPost, "/api/projects/"+pid+"/guide", token, []byte(tc.body), jsonHeaders)
+		expectScreenError(t, "project JSON "+tc.body, rec, http.StatusBadRequest, tc.message)
+	}
+
+	owner, err := st.Authenticate(token, &now, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reportBody := func(id string) map[string]any {
+		return map[string]any{
+			"harness_id": id, "display_name": id,
+			"mcp_transports": []any{"streamable-http"}, "config_formats": []any{"mcp-http-json-v1"},
+			"entry_file_candidates": []any{"AGENTS.md"}, "mcp_config_candidates": []any{"review-mcp.json"},
+		}
+	}
+	pendingReport, err := st.HarnessReportSubmit(store.Ctx{Now: now, Via: "mcp", Principal: owner}, reportBody("edge-pending"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	approvedReport, err := st.HarnessReportSubmit(store.Ctx{Now: now, Via: "mcp", Principal: owner}, reportBody("edge-approved"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB().Exec("UPDATE harness_report SET status='approved' WHERE id=?", approvedReport["report_id"].(string)); err != nil {
+		t.Fatal(err)
+	}
+	adminToken, err := st.IssueHubToken("admin", "edge-admin", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queue := doReq(t, srv, http.MethodGet, "/api/harness-reports", adminToken, nil, nil)
+	if queue.Code != http.StatusOK {
+		t.Fatalf("harness-reports default status=%d body=%s", queue.Code, queue.Body.String())
+	}
+	var queueBody struct {
+		Reports []map[string]any `json:"reports"`
+	}
+	if err := json.Unmarshal(queue.Body.Bytes(), &queueBody); err != nil {
+		t.Fatalf("harness-reports JSON: %v", err)
+	}
+	if len(queueBody.Reports) != 1 || queueBody.Reports[0]["id"] != pendingReport["report_id"] || queueBody.Reports[0]["status"] != "pending" {
+		t.Fatalf("harness-reports default should be pending only: %#v", queueBody.Reports)
+	}
+	allQueue := doReq(t, srv, http.MethodGet, "/api/harness-reports?status=", adminToken, nil, nil)
+	var allBody struct {
+		Reports []map[string]any `json:"reports"`
+	}
+	if err := json.Unmarshal(allQueue.Body.Bytes(), &allBody); err != nil {
+		t.Fatalf("harness-reports all JSON: %v", err)
+	}
+	if len(allBody.Reports) != 2 {
+		t.Fatalf("harness-reports explicit empty status should return all: %#v", allBody.Reports)
 	}
 }

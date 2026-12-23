@@ -1,6 +1,10 @@
 package pytext
 
-import "testing"
+import (
+	"math/big"
+	"testing"
+	"unicode"
+)
 
 // The whitespace set must be exactly Python's str.isspace() — listed from CPython 3.14.
 func TestIsSpaceMatchesPython(t *testing.T) {
@@ -17,5 +21,54 @@ func TestIsSpaceMatchesPython(t *testing.T) {
 	}
 	if !IsBlank("\x1c\x1d \t") || IsBlank("a") || Strip("\x1fab\x1e") != "ab" || RStrip("a\x1c") != "a" {
 		t.Fatal("Strip / RStrip / IsBlank")
+	}
+}
+
+func TestParseIntMatchesPython(t *testing.T) {
+	valid := map[string]string{
+		"1_0": "10", "+2": "2", "-1": "-1", "0_0": "0", "000": "0",
+		" 3 ": "3", "\u00a02": "2", "\u20032": "2", "\u30002": "2", "\u00852": "2",
+		"\u0661": "1", "\uff12": "2", "\U0001d7cf": "1", "\u0661_\u0662": "12",
+		"999999999999999999999999999999": "999999999999999999999999999999",
+	}
+	for input, want := range valid {
+		got, err := ParseInt(input)
+		if err != nil {
+			t.Fatalf("ParseInt(%q) error: %v", input, err)
+		}
+		wantInt, _ := new(big.Int).SetString(want, 10)
+		if got.Cmp(wantInt) != 0 {
+			t.Fatalf("ParseInt(%q) = %s, want %s", input, got, want)
+		}
+	}
+	invalid := []string{"", " ", "+-", "--1", "1__0", "_1", "1_", "1 0", "\x1c2", "\x1d2", "\x1e2", "\x1f2", "\u00b2"}
+	for _, input := range invalid {
+		if got, err := ParseInt(input); err == nil {
+			t.Fatalf("ParseInt(%q) = %s, want error", input, got)
+		}
+	}
+}
+
+func TestParseIntAllDecimalDigitBlocks(t *testing.T) {
+	block := func(lo, hi rune, stride int) {
+		for r, want := lo, 0; r <= hi; r, want = r+rune(stride), want+1 {
+			got, err := ParseInt(string(r))
+			if err != nil {
+				t.Fatalf("ParseInt(%q) error: %v", string(r), err)
+			}
+			if got.Int64() != int64(want%10) {
+				t.Fatalf("ParseInt(%q) = %s, want %d", string(r), got, want%10)
+			}
+		}
+	}
+	for _, rg := range unicode.Nd.R16 {
+		if rg.Stride == 1 && rg.Hi-rg.Lo >= 9 {
+			block(rune(rg.Lo), rune(rg.Hi), int(rg.Stride))
+		}
+	}
+	for _, rg := range unicode.Nd.R32 {
+		if rg.Stride == 1 && rg.Hi-rg.Lo >= 9 {
+			block(rune(rg.Lo), rune(rg.Hi), int(rg.Stride))
+		}
 	}
 }

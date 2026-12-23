@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -26,18 +27,28 @@ func (s *Server) handleUIAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	s.writeHubHeaders(w)
-	if r.Method != http.MethodGet && r.Method != http.MethodPost {
-		writeJSONResponse(w, http.StatusMethodNotAllowed, map[string]any{"error_code": "method_not_allowed", "message": "GET · POST 만 지원해요", "detail": map[string]any{}})
+	now := s.cfg.Clock().UTC().Truncate(time.Second)
+	route := matchScreenAPIRoute(r.URL.Path, r.Method)
+	if !route.known {
+		writeScreenNotFound(w)
 		return
 	}
-	now := s.cfg.Clock().UTC().Truncate(time.Second)
+	if !route.allowed {
+		writeScreenMethodNotAllowed(w, route.allow)
+		return
+	}
+	if r.Method == http.MethodHead {
+		w = screenHeadWriter{ResponseWriter: w}
+		r.Method = http.MethodGet
+	}
+	if route.body {
+		if err := prevalidateScreenJSONBody(r); err != nil {
+			writeScreenError(w, err)
+			return
+		}
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/account/") {
 		s.handleAccountAPI(w, r, now)
-		return
-	}
-	principal, err := s.screenPrincipal(r, now)
-	if err != nil {
-		writeScreenError(w, err)
 		return
 	}
 	if r.Method == http.MethodPost && bearerToken(r.Header) == "" {
@@ -46,21 +57,28 @@ func (s *Server) handleUIAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if !strings.HasPrefix(r.URL.Path, "/api/projects/") {
-		pid := ""
-		if principal != nil {
-			pid = principal.ProjectID
+	principal, err := s.screenPrincipal(r, now)
+	if err != nil {
+		writeScreenError(w, err)
+		return
+	}
+	if route.project {
+		s.handleProjectUIAPI(w, r, principal, now)
+		return
+	}
+	pid := ""
+	if principal != nil {
+		pid = principal.ProjectID
+	}
+	if pid != "" {
+		moved, movedErr := s.cfg.Store.ProjectMoved(pid)
+		if movedErr != nil {
+			writeScreenError(w, movedErr)
+			return
 		}
-		if pid != "" {
-			moved, movedErr := s.cfg.Store.ProjectMoved(pid)
-			if movedErr != nil {
-				writeScreenError(w, movedErr)
-				return
-			}
-			if moved != "" {
-				writeScreenError(w, projectMovedError(pid, moved))
-				return
-			}
+		if moved != "" {
+			writeScreenError(w, projectMovedError(pid, moved))
+			return
 		}
 	}
 	switch r.URL.Path {
@@ -154,7 +172,14 @@ func (s *Server) handleUIAPI(w http.ResponseWriter, r *http.Request) {
 			writeJSONResponse(w, http.StatusMethodNotAllowed, map[string]any{"error_code": "method_not_allowed", "message": "GET 만 지원해요", "detail": map[string]any{}})
 			return
 		}
-		result, err := s.cfg.Store.HarnessReportList(store.Ctx{Now: now, Via: "ui", Principal: principal}, r.URL.Query().Get("status"), true)
+		status := "pending"
+		if values, present := r.URL.Query()["status"]; present {
+			status = ""
+			if len(values) > 0 {
+				status = values[0]
+			}
+		}
+		result, err := s.cfg.Store.HarnessReportList(store.Ctx{Now: now, Via: "ui", Principal: principal}, status, true)
 		if err != nil {
 			writeScreenError(w, err)
 			return
@@ -272,6 +297,152 @@ func projectMovedError(pid, to string) *store.HubError {
 		Message: "이 프로젝트는 다른 허브로 옮겨졌어요: " + to + " — 환경의 허브 주소를 바꾸고(토큰은 그대로) 새 허브에서 hub_setup_plan 으로 .workflow-hub/env · .mcp.json 을 다시 써요",
 		Detail:  map[string]any{"project_id": pid, "moved_to": to},
 	}
+}
+
+type screenAPIRoute struct {
+	pattern string
+	method  string
+	body    bool
+}
+
+var screenAPIRoutes = []screenAPIRoute{
+	{"/api/session", http.MethodGet, false},
+	{"/api/account/{action}", http.MethodPost, false},
+	{"/api/projects", http.MethodGet, false},
+	{"/api/accounts", http.MethodGet, false},
+	{"/api/accounts/{username}/admin", http.MethodPost, true},
+	{"/api/environments", http.MethodGet, false},
+	{"/api/environments/{environment_id}/decision", http.MethodPost, true},
+	{"/api/environments/{environment_id}/update", http.MethodPost, true},
+	{"/api/environments/{environment_id}/delete", http.MethodPost, true},
+	{"/api/harness-reports", http.MethodGet, false},
+	{"/api/harness-reports/{rid}/decision", http.MethodPost, true},
+	{"/api/harness-people", http.MethodGet, false},
+	{"/api/harness-people", http.MethodPost, true},
+	{"/api/harness-registry", http.MethodGet, false},
+	{"/api/projects/{pid}", http.MethodGet, false},
+	{"/api/projects/{pid}/tasks", http.MethodGet, false},
+	{"/api/projects/{pid}/tasks/{tid}", http.MethodGet, false},
+	{"/api/projects/{pid}/events", http.MethodGet, false},
+	{"/api/projects/{pid}/guide", http.MethodGet, false},
+	{"/api/projects/{pid}/guide", http.MethodPost, true},
+	{"/api/projects/{pid}/guide/proposals/{gid}", http.MethodPost, true},
+	{"/api/projects/{pid}/wiki", http.MethodGet, false},
+	{"/api/projects/{pid}/wiki/page", http.MethodGet, false},
+	{"/api/projects/{pid}/knowledge/ref", http.MethodGet, false},
+	{"/api/projects/{pid}/dcr", http.MethodGet, false},
+	{"/api/projects/{pid}/dcr/{did}", http.MethodGet, false},
+	{"/api/projects/{pid}/dcr/{did}/decision", http.MethodPost, true},
+	{"/api/projects/{pid}/callsigns", http.MethodGet, false},
+	{"/api/projects/{pid}/environment-pairing", http.MethodPost, true},
+	{"/api/projects/{pid}/callsigns", http.MethodPost, true},
+	{"/api/projects/{pid}/callsigns/{cs}", http.MethodGet, false},
+	{"/api/projects/{pid}/callsigns/{cs}/approve", http.MethodPost, true},
+	{"/api/projects/{pid}/owner", http.MethodPost, true},
+	{"/api/projects/{pid}/callsigns/{cs}/delete", http.MethodPost, true},
+	{"/api/projects/{pid}/tasks/{tid}/responses", http.MethodPost, true},
+	{"/api/projects/{pid}/roadmap", http.MethodGet, false},
+	{"/api/projects/{pid}/orchestration", http.MethodGet, false},
+	{"/api/projects/{pid}/ideas", http.MethodGet, false},
+	{"/api/projects/{pid}/ideas", http.MethodPost, true},
+	{"/api/projects/{pid}/ideas/{iid}", http.MethodGet, false},
+	{"/api/projects/{pid}/ideas/{iid}", http.MethodPost, true},
+	{"/api/projects/{pid}/confirmations", http.MethodGet, false},
+	{"/api/projects/{pid}/confirmations/{rid}", http.MethodPost, true},
+	{"/api/projects/{pid}/orchestration/halt", http.MethodPost, true},
+	{"/api/projects/{pid}/orchestration/lease", http.MethodPost, true},
+	{"/api/projects/{pid}/orchestration/approvals/{rid}", http.MethodPost, true},
+	{"/api/projects/{pid}/orchestration/messages/{mid}/close", http.MethodPost, true},
+	{"/api/projects/{pid}/orchestration/relays/invite", http.MethodPost, true},
+	{"/api/projects/{pid}/orchestration/relays/{hid}/revoke", http.MethodPost, true},
+}
+
+type screenRouteMatch struct {
+	known   bool
+	allowed bool
+	allow   string
+	body    bool
+	project bool
+}
+
+func screenPatternMatch(pattern, path string) (map[string]string, bool) {
+	patternParts := strings.Split(strings.TrimPrefix(pattern, "/"), "/")
+	pathParts := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	if len(patternParts) != len(pathParts) {
+		return nil, false
+	}
+	params := map[string]string{}
+	for i, part := range patternParts {
+		if strings.HasPrefix(part, "{") && strings.HasSuffix(part, "}") {
+			if pathParts[i] == "" {
+				return nil, false
+			}
+			params[part[1:len(part)-1]] = pathParts[i]
+			continue
+		}
+		if part != pathParts[i] {
+			return nil, false
+		}
+	}
+	return params, true
+}
+
+func screenAllowHeader(method string) string {
+	if method == http.MethodGet {
+		return "GET, HEAD"
+	}
+	return method
+}
+
+func matchScreenAPIRoute(path, method string) screenRouteMatch {
+	var partial *screenAPIRoute
+	for i := range screenAPIRoutes {
+		route := &screenAPIRoutes[i]
+		params, ok := screenPatternMatch(route.pattern, path)
+		if !ok {
+			continue
+		}
+		allowed := method == route.method
+		if route.method == http.MethodGet && method == http.MethodHead {
+			allowed = true
+		}
+		if allowed {
+			_, project := params["pid"]
+			return screenRouteMatch{known: true, allowed: true, allow: screenAllowHeader(route.method), body: route.body, project: project}
+		}
+		if partial == nil {
+			partial = route
+		}
+	}
+	if partial != nil {
+		return screenRouteMatch{known: true, allowed: false, allow: screenAllowHeader(partial.method)}
+	}
+	return screenRouteMatch{}
+}
+
+func writeScreenMethodNotAllowed(w http.ResponseWriter, allow string) {
+	w.Header().Set("Allow", allow)
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(http.StatusMethodNotAllowed)
+	_, _ = io.WriteString(w, "Method Not Allowed")
+}
+
+func writeScreenNotFound(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(http.StatusNotFound)
+	_, _ = io.WriteString(w, "Not Found")
+}
+
+func writeScreenInternalServerError(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(http.StatusInternalServerError)
+	_, _ = io.WriteString(w, "Internal Server Error")
+}
+
+type screenHeadWriter struct{ http.ResponseWriter }
+
+func (w screenHeadWriter) Write(p []byte) (int, error) {
+	return len(p), nil
 }
 
 func (s *Server) handleEnvironmentUpdateUIAPI(w http.ResponseWriter, r *http.Request, principal *store.Principal, environmentID string, now time.Time) {
@@ -607,11 +778,21 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		if !requireRead() {
 			return
 		}
+		limit, parseErr := queryIntValue(r, "limit", 25)
+		if parseErr != nil {
+			writeScreenError(w, store.InvalidField("limit", "limit · offset 는 정수여야 해요"))
+			return
+		}
+		offset, parseErr := queryIntValue(r, "offset", 0)
+		if parseErr != nil {
+			writeScreenError(w, store.InvalidField("limit", "limit · offset 는 정수여야 해요"))
+			return
+		}
 		filters := map[string]string{}
 		for _, key := range []string{"status", "roadmap", "milestone", "wbs", "category_level_1", "category_level_2", "category_level_3"} {
 			filters[key] = r.URL.Query().Get(key)
 		}
-		result, err := s.cfg.Store.TaskListPage(ctx, filters, queryInt(r, "limit", 25), queryInt(r, "offset", 0))
+		result, err := s.cfg.Store.TaskListPage(ctx, filters, limit, offset)
 		if err != nil {
 			writeScreenError(w, err)
 			return
@@ -806,7 +987,17 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		if !requireRead() {
 			return
 		}
-		args := map[string]any{"limit": queryInt(r, "limit", 200), "after_seq": queryInt(r, "after_seq", 0)}
+		afterSeq, parseErr := queryIntValue(r, "after_seq", 0)
+		if parseErr != nil {
+			writeScreenInternalServerError(w)
+			return
+		}
+		limit, parseErr := queryIntValue(r, "limit", 200)
+		if parseErr != nil {
+			writeScreenInternalServerError(w)
+			return
+		}
+		args := map[string]any{"limit": limit, "after_seq": afterSeq}
 		for _, key := range []string{"target_kind", "target_id"} {
 			if value := r.URL.Query().Get(key); value != "" {
 				args[key] = value
@@ -1063,7 +1254,22 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		if !requireRead() {
 			return
 		}
-		result, err := s.screenWiki(pid, r, ctx)
+		query := r.URL.Query()
+		if rawQ := query.Get("q"); pytext.Strip(rawQ) != "" {
+			limit, parseErr := queryIntValue(r, "limit", 50)
+			if parseErr != nil {
+				writeScreenInternalServerError(w)
+				return
+			}
+			result, err := s.cfg.Store.KnowledgeSearch(ctx, rawQ, limit, nil, nil, nil, nil)
+			if err != nil {
+				writeScreenError(w, err)
+				return
+			}
+			writeJSONResponse(w, http.StatusOK, result)
+			return
+		}
+		result, err := s.cfg.Store.WikiListOf(pid, query.Get("prefix"))
 		if err != nil {
 			writeScreenError(w, err)
 			return
@@ -1072,10 +1278,14 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		return
 	}
 	if len(parts) == 4 && parts[2] == "knowledge" && parts[3] == "ref" && r.Method == http.MethodGet {
+		ref := r.URL.Query().Get("ref")
+		if ref == "" {
+			writeScreenError(w, store.InvalidField("ref", "필수"))
+			return
+		}
 		if !requireRead() {
 			return
 		}
-		ref := r.URL.Query().Get("ref")
 		result, err := s.cfg.Store.KnowledgeGet(ctx, ref)
 		if err != nil {
 			writeScreenError(w, err)
@@ -1136,10 +1346,15 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		return
 	}
 	if len(parts) == 4 && parts[2] == "wiki" && parts[3] == "page" && r.Method == http.MethodGet {
+		path := r.URL.Query().Get("path")
+		if path == "" {
+			writeScreenError(w, store.InvalidField("path", "필수"))
+			return
+		}
 		if !requireRead() {
 			return
 		}
-		result, err := s.screenWikiPage(pid, r.URL.Query().Get("path"))
+		result, err := s.screenWikiPage(pid, path)
 		if err != nil {
 			writeScreenError(w, err)
 			return
@@ -1374,13 +1589,6 @@ func (s *Server) screenGuide(pid string, principal *store.Principal) (map[string
 	return map[string]any{"version": version, "guide_version": guideVersion, "body": body, "history": history, "proposals": proposals, "can_decide": canAnswer, "can_propose": principal.Kind == "callsign" && principal.ProjectID == pid}, nil
 }
 
-func (s *Server) screenWiki(pid string, r *http.Request, ctx store.Ctx) (map[string]any, error) {
-	if q := pytext.Strip(r.URL.Query().Get("q")); q != "" {
-		return s.cfg.Store.KnowledgeSearch(ctx, q, queryInt(r, "limit", 50), nil, nil, nil, nil)
-	}
-	return s.cfg.Store.WikiListOf(pid, r.URL.Query().Get("prefix"))
-}
-
 func (s *Server) screenWikiPage(pid, p string) (map[string]any, error) {
 	if p == "" {
 		return nil, store.InvalidField("path", "필수")
@@ -1388,7 +1596,7 @@ func (s *Server) screenWikiPage(pid, p string) (map[string]any, error) {
 	return s.cfg.Store.WikiPageOf(pid, p)
 }
 
-func readScreenJSON(r *http.Request) (map[string]any, error) {
+func readScreenJSONRaw(r *http.Request) ([]byte, error) {
 	contentType := strings.ToLower(pytext.Strip(strings.Split(r.Header.Get("Content-Type"), ";")[0]))
 	if contentType != "application/json" {
 		return nil, &store.HubError{Status: http.StatusUnsupportedMediaType, Code: "unsupported_media_type", Message: "본문은 application/json 이어야 해요"}
@@ -1400,6 +1608,10 @@ func readScreenJSON(r *http.Request) (map[string]any, error) {
 	if len(raw) > MaxBody {
 		return nil, &store.HubError{Status: http.StatusRequestEntityTooLarge, Code: "payload_too_large", Message: fmt.Sprintf("본문 상한 %d 바이트", MaxBody)}
 	}
+	return raw, nil
+}
+
+func parseScreenJSON(raw []byte) (map[string]any, error) {
 	if !utf8.Valid(raw) {
 		return nil, &store.HubError{Status: http.StatusBadRequest, Code: "invalid_json", Message: "본문이 올바른 JSON이 아니에요"}
 	}
@@ -1417,6 +1629,24 @@ func readScreenJSON(r *http.Request) (map[string]any, error) {
 		return nil, &store.HubError{Status: http.StatusBadRequest, Code: "invalid_json", Message: "본문은 JSON 객체예요"}
 	}
 	return body, nil
+}
+
+func prevalidateScreenJSONBody(r *http.Request) error {
+	raw, err := readScreenJSONRaw(r)
+	if err != nil {
+		return err
+	}
+	r.Body = io.NopCloser(bytes.NewReader(raw))
+	_, err = parseScreenJSON(raw)
+	return err
+}
+
+func readScreenJSON(r *http.Request) (map[string]any, error) {
+	raw, err := readScreenJSONRaw(r)
+	if err != nil {
+		return nil, err
+	}
+	return parseScreenJSON(raw)
 }
 
 func (s *Server) screenTask(projectID, taskID string, ctx store.Ctx) (map[string]any, error) {
@@ -1631,16 +1861,16 @@ func (s *Server) screenCallsignBoard(projectID string) (map[string]any, error) {
 	return map[string]any{"guide_current": currentGuide, "callsigns": callsigns}, nil
 }
 
-func queryInt(r *http.Request, key string, fallback int) int {
+func queryIntValue(r *http.Request, key string, fallback int) (int, error) {
 	value := r.URL.Query().Get(key)
 	if value == "" {
-		return fallback
+		return fallback, nil
 	}
-	n, err := strconv.Atoi(value)
+	n, err := strconv.Atoi(strings.TrimSpace(value))
 	if err != nil {
-		return fallback
+		return 0, err
 	}
-	return n
+	return n, nil
 }
 
 func stringArg(m map[string]any, key string) string {

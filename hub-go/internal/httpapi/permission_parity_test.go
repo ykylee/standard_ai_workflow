@@ -213,6 +213,12 @@ func TestHTTPUIProjectPermissionParity(t *testing.T) {
 	}
 	toolMoved := doReq(t, srv, http.MethodPost, "/v1/tools/hub_task_list", tokenMoved, []byte(`{}`), jsonHeaders)
 	expectProjectMoved(t, "tool project_moved", toolMoved, pidMoved, "https://new.example/hub", wantMovedMessage)
+	for _, endpoint := range []string{"/api/no-such-top-route", "/api/projects/" + pidMoved + "/no-such-subroute"} {
+		rec := doReq(t, srv, http.MethodGet, endpoint, tokenMoved, nil, nil)
+		if rec.Code != http.StatusNotFound || strings.TrimSpace(rec.Body.String()) != "Not Found" || !strings.Contains(rec.Header().Get("Content-Type"), "text/plain") {
+			t.Fatalf("sealed unknown route %s status=%d body=%q content-type=%q", endpoint, rec.Code, rec.Body.String(), rec.Header().Get("Content-Type"))
+		}
+	}
 
 	// an admin account cookie elevates a bearer callsign token even on another project.
 	adminSession, _, _, err := st.AccountEnroll(tokenA, "hub.admin", "Hub Admin", "long-test-password-123", now)
@@ -263,5 +269,70 @@ func TestHTTPUIProjectPermissionParity(t *testing.T) {
 	}
 	if deleted != 0 {
 		t.Fatal("admin cookie delete did not delete the callsign")
+	}
+}
+
+func TestHTTPUIRouteMethodBodyQueryAndUnknownParity(t *testing.T) {
+	srv, st := newTestServer(t)
+	now := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
+	jsonHeaders := map[string]string{"Content-Type": "application/json"}
+	project, err := st.RegisterProject(store.Ctx{Now: now, Via: "test"}, "https://github.com/acme/route-parity", "Route Parity", "owner-a", "human", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid := project["project_id"].(string)
+	token := project["token"].(string)
+
+	for _, tc := range []struct {
+		label  string
+		method string
+		path   string
+		allow  string
+	}{
+		{"post session", http.MethodPost, "/api/session", "GET, HEAD"},
+		{"post projects", http.MethodPost, "/api/projects", "GET, HEAD"},
+		{"post project tasks", http.MethodPost, "/api/projects/" + pid + "/tasks", "GET, HEAD"},
+		{"get guide proposal", http.MethodGet, "/api/projects/" + pid + "/guide/proposals/GP-1", "POST"},
+		{"delete session", http.MethodDelete, "/api/session", "GET, HEAD"},
+	} {
+		rec := doReq(t, srv, tc.method, tc.path, token, nil, nil)
+		if rec.Code != http.StatusMethodNotAllowed || strings.TrimSpace(rec.Body.String()) != "Method Not Allowed" || rec.Header().Get("Allow") != tc.allow || !strings.Contains(rec.Header().Get("Content-Type"), "text/plain") {
+			t.Fatalf("%s status=%d allow=%q content-type=%q body=%q", tc.label, rec.Code, rec.Header().Get("Allow"), rec.Header().Get("Content-Type"), rec.Body.String())
+		}
+	}
+	head := doReq(t, srv, http.MethodHead, "/api/session", token, nil, nil)
+	if head.Code != http.StatusOK || head.Body.Len() != 0 {
+		t.Fatalf("head session status=%d body=%q", head.Code, head.Body.String())
+	}
+
+	plainNoToken := doReq(t, srv, http.MethodPost, "/api/projects/"+pid+"/guide", "", []byte("x"), map[string]string{"Content-Type": "text/plain"})
+	expectScreenError(t, "plain guide body before auth", plainNoToken, http.StatusUnsupportedMediaType, "본문은 application/json 이어야 해요")
+	badJSONNoToken := doReq(t, srv, http.MethodPost, "/api/projects/"+pid+"/guide", "", []byte("{bad"), jsonHeaders)
+	if badJSONNoToken.Code != http.StatusBadRequest || !strings.Contains(badJSONNoToken.Body.String(), `"error_code":"invalid_json"`) {
+		t.Fatalf("bad JSON before auth status=%d body=%s", badJSONNoToken.Code, badJSONNoToken.Body.String())
+	}
+	wrongMethodNoToken := doReq(t, srv, http.MethodPost, "/api/session", "", []byte("x"), map[string]string{"Content-Type": "text/plain"})
+	if wrongMethodNoToken.Code != http.StatusMethodNotAllowed || strings.TrimSpace(wrongMethodNoToken.Body.String()) != "Method Not Allowed" {
+		t.Fatalf("wrong method before body status=%d body=%q", wrongMethodNoToken.Code, wrongMethodNoToken.Body.String())
+	}
+
+	tasksBadLimit := doReq(t, srv, http.MethodGet, "/api/projects/"+pid+"/tasks?limit=abc", token, nil, nil)
+	expectScreenError(t, "tasks limit parse", tasksBadLimit, http.StatusBadRequest, "limit: limit · offset 는 정수여야 해요")
+	tasksBadOffset := doReq(t, srv, http.MethodGet, "/api/projects/"+pid+"/tasks?offset=xyz", token, nil, nil)
+	expectScreenError(t, "tasks offset parse", tasksBadOffset, http.StatusBadRequest, "limit: limit · offset 는 정수여야 해요")
+	for _, path := range []string{"/api/projects/" + pid + "/events?limit=abc", "/api/projects/" + pid + "/wiki?q=x&limit=abc"} {
+		rec := doReq(t, srv, http.MethodGet, path, token, nil, nil)
+		if rec.Code != http.StatusInternalServerError || strings.TrimSpace(rec.Body.String()) != "Internal Server Error" || !strings.Contains(rec.Header().Get("Content-Type"), "text/plain") {
+			t.Fatalf("query parse %s status=%d body=%q content-type=%q", path, rec.Code, rec.Body.String(), rec.Header().Get("Content-Type"))
+		}
+	}
+
+	unknownTop := doReq(t, srv, http.MethodGet, "/api/no-such-route", token, nil, nil)
+	if unknownTop.Code != http.StatusNotFound || strings.TrimSpace(unknownTop.Body.String()) != "Not Found" {
+		t.Fatalf("unknown top route status=%d body=%q", unknownTop.Code, unknownTop.Body.String())
+	}
+	unknownSub := doReq(t, srv, http.MethodGet, "/api/projects/"+pid+"/no-such-subroute", token, nil, nil)
+	if unknownSub.Code != http.StatusNotFound || strings.TrimSpace(unknownSub.Body.String()) != "Not Found" {
+		t.Fatalf("unknown project route status=%d body=%q", unknownSub.Code, unknownSub.Body.String())
 	}
 }

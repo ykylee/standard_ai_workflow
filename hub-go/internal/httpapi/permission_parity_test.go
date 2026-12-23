@@ -183,7 +183,8 @@ func TestHTTPUIProjectPermissionParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	movedResp := doReq(t, srv, http.MethodGet, "/api/projects/"+pidMoved, tokenB, nil, nil)
-	if movedResp.Code != http.StatusGone || !strings.Contains(movedResp.Body.String(), `"error_code":"project_moved"`) || !strings.Contains(movedResp.Body.String(), `"to":"https://new.example/hub"`) {
+	wantMovedMessage := "이 프로젝트는 다른 허브로 옮겨졌어요: https://new.example/hub — 환경의 허브 주소를 바꾸고(토큰은 그대로) 새 허브에서 hub_setup_plan 으로 .workflow-hub/env · .mcp.json 을 다시 써요"
+	if movedResp.Code != http.StatusGone || !strings.Contains(movedResp.Body.String(), `"error_code":"project_moved"`) || !strings.Contains(movedResp.Body.String(), `"moved_to":"https://new.example/hub"`) || !strings.Contains(movedResp.Body.String(), wantMovedMessage) {
 		t.Fatalf("moved project status=%d body=%s", movedResp.Code, movedResp.Body.String())
 	}
 

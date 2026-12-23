@@ -285,7 +285,7 @@ func Prepare(s *store.Store, name string, rawArgs any, ctx store.Ctx) (*ToolSpec
 			return nil, nil, &store.HubError{
 				Status:  410,
 				Code:    "project_moved",
-				Message: fmt.Sprintf("프로젝트 %s 는 %s 로 이전되어 봉인됐어요", pid, movedTo),
+				Message: "이 프로젝트는 다른 허브로 옮겨졌어요: " + movedTo + " — 환경의 허브 주소를 바꾸고(토큰은 그대로) 새 허브에서 hub_setup_plan 으로 .workflow-hub/env · .mcp.json 을 다시 써요",
 				Detail:  map[string]any{"project_id": pid, "moved_to": movedTo},
 			}
 		}

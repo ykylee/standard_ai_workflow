@@ -458,7 +458,7 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		return
 	}
 	if moved != "" {
-		writeScreenError(w, &store.HubError{Status: http.StatusGone, Code: "project_moved", Message: "프로젝트가 다른 허브로 이동했어요", Detail: map[string]any{"project_id": pid, "to": moved}})
+		writeScreenError(w, &store.HubError{Status: http.StatusGone, Code: "project_moved", Message: "이 프로젝트는 다른 허브로 옮겨졌어요: " + moved + " — 환경의 허브 주소를 바꾸고(토큰은 그대로) 새 허브에서 hub_setup_plan 으로 .workflow-hub/env · .mcp.json 을 다시 써요", Detail: map[string]any{"project_id": pid, "moved_to": moved}})
 		return
 	}
 	viewer := &store.Principal{Kind: "viewer", ProjectID: pid, Callsign: principal.Callsign, CallsignKind: principal.CallsignKind, HumanApproved: principal.HumanApproved, Role: principal.Role, Name: principal.Name}

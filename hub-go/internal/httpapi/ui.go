@@ -215,7 +215,38 @@ func (s *Server) handleUIAPI(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-const adminOnlyMessage = "허브 관리자(admin 토큰 또는 관리자 계정)만 할 수 있다"
+const adminOnlyMessage = "허브 관리자(admin 토큰 또는 관리자 계정)만 할 수 있어요"
+
+const (
+	screenOwnWriteMessage        = "쓰기는 이 프로젝트의 콜사인 토큰으로만 해요 (화면 공용 토큰은 읽기 · 등록만)"
+	screenProjectMismatchMessage = "이 토큰의 프로젝트가 아니에요"
+)
+
+func requireScreenOwn(principal *store.Principal, pid string) error {
+	if principal == nil || principal.Kind != "callsign" || principal.ProjectID != pid {
+		return store.Forbidden(screenOwnWriteMessage)
+	}
+	return nil
+}
+
+func (s *Server) screenScopeRows(principal *store.Principal, pid string) ([]map[string]any, error) {
+	if principal != nil && principal.Kind == "callsign" && principal.ProjectID != pid {
+		return nil, store.Forbidden(screenProjectMismatchMessage)
+	}
+	rows, err := s.screenProjects(pid)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, store.NotFound("프로젝트가 없어요: " + pid)
+	}
+	return rows, nil
+}
+
+func (s *Server) requireScreenScope(principal *store.Principal, pid string) error {
+	_, err := s.screenScopeRows(principal, pid)
+	return err
+}
 
 func (s *Server) handleEnvironmentUpdateUIAPI(w http.ResponseWriter, r *http.Request, principal *store.Principal, environmentID string, now time.Time) {
 	if principal.Kind != "admin" {
@@ -421,10 +452,6 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		writeScreenError(w, store.InvalidField("project_id", "경로 인코딩"))
 		return
 	}
-	if principal.Kind == "callsign" && principal.ProjectID != pid {
-		writeScreenError(w, store.Forbidden("이 토큰의 프로젝트가 아니에요"))
-		return
-	}
 	moved, err := s.cfg.Store.ProjectMoved(pid)
 	if err != nil {
 		writeScreenError(w, err)
@@ -434,21 +461,23 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		writeScreenError(w, &store.HubError{Status: http.StatusGone, Code: "project_moved", Message: "프로젝트가 다른 허브로 이동했어요", Detail: map[string]any{"project_id": pid, "to": moved}})
 		return
 	}
-	projectRows, err := s.screenProjects(pid)
-	if err != nil {
-		writeScreenError(w, err)
-		return
-	}
-	if len(projectRows) == 0 {
-		writeScreenError(w, store.NotFound("프로젝트가 없어요: "+pid))
-		return
-	}
 	viewer := &store.Principal{Kind: "viewer", ProjectID: pid, Callsign: principal.Callsign, CallsignKind: principal.CallsignKind, HumanApproved: principal.HumanApproved, Role: principal.Role, Name: principal.Name}
 	ctx := store.Ctx{Now: now, Via: "ui", Principal: viewer, PublicURL: s.cfg.PublicURL}
+	requireRead := func() bool {
+		if scopeErr := s.requireScreenScope(principal, pid); scopeErr != nil {
+			writeScreenError(w, scopeErr)
+			return false
+		}
+		return true
+	}
 	if len(parts) == 3 && parts[2] == "environment-pairing" && r.Method == http.MethodPost {
 		body, err := readScreenJSON(r)
 		if err != nil {
 			writeScreenError(w, err)
+			return
+		}
+		if principal.Kind != "callsign" || principal.ProjectID != pid {
+			writeScreenError(w, store.Forbidden("해당 프로젝트 owner 콜사인으로 연결해야 해요"))
 			return
 		}
 		callsign, ok := body["callsign"].(string)
@@ -475,6 +504,9 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		return
 	}
 	if (len(parts) == 3 || len(parts) == 4) && parts[2] == "ideas" {
+		if r.Method == http.MethodGet && !requireRead() {
+			return
+		}
 		result, err := s.screenIdeas(r, parts, ctx, store.Ctx{Now: now, Via: "ui", Principal: principal})
 		if err != nil {
 			writeScreenError(w, err)
@@ -484,8 +516,8 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		return
 	}
 	if len(parts) == 3 && parts[2] == "confirmations" && r.Method == http.MethodGet {
-		if principal.Kind != "callsign" || principal.ProjectID != pid {
-			writeScreenError(w, store.Forbidden("쓰기는 이 프로젝트의 콜사인 토큰으로만 해요 (화면 공용 토큰은 읽기 · 등록만)"))
+		if err := requireScreenOwn(principal, pid); err != nil {
+			writeScreenError(w, err)
 			return
 		}
 		result, err := s.cfg.Store.ConfirmationList(store.Ctx{Now: now, Via: "ui", Principal: principal, PublicURL: s.cfg.PublicURL})
@@ -514,8 +546,8 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 			writeScreenError(w, store.InvalidField("decision", "approve · reject"))
 			return
 		}
-		if principal.Kind != "callsign" || principal.ProjectID != pid {
-			writeScreenError(w, store.Forbidden("쓰기는 이 프로젝트의 콜사인 토큰으로만 해요 (화면 공용 토큰은 읽기 · 등록만)"))
+		if err := requireScreenOwn(principal, pid); err != nil {
+			writeScreenError(w, err)
 			return
 		}
 		result, err := s.cfg.Store.ConfirmationDecide(store.Ctx{Now: now, Via: "ui", Principal: principal, PublicURL: s.cfg.PublicURL}, parts[3], decision, note)
@@ -527,6 +559,11 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		return
 	}
 	if len(parts) == 2 && r.Method == http.MethodGet {
+		projectRows, err := s.screenScopeRows(principal, pid)
+		if err != nil {
+			writeScreenError(w, err)
+			return
+		}
 		account, err := s.sessionAccount(r, now)
 		if err != nil {
 			writeScreenError(w, err)
@@ -541,6 +578,9 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		return
 	}
 	if len(parts) == 3 && parts[2] == "tasks" && r.Method == http.MethodGet {
+		if !requireRead() {
+			return
+		}
 		filters := map[string]string{}
 		for _, key := range []string{"status", "roadmap", "milestone", "wbs", "category_level_1", "category_level_2", "category_level_3"} {
 			filters[key] = r.URL.Query().Get(key)
@@ -554,6 +594,9 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		return
 	}
 	if len(parts) == 4 && parts[2] == "tasks" && r.Method == http.MethodGet {
+		if !requireRead() {
+			return
+		}
 		result, err := s.screenTask(pid, parts[3], ctx)
 		if err != nil {
 			writeScreenError(w, err)
@@ -585,6 +628,9 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		return
 	}
 	if len(parts) == 3 && parts[2] == "callsigns" && r.Method == http.MethodGet {
+		if !requireRead() {
+			return
+		}
 		result, err := s.screenCallsignBoard(pid)
 		if err != nil {
 			writeScreenError(w, err)
@@ -594,6 +640,9 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		return
 	}
 	if len(parts) == 4 && parts[2] == "callsigns" && r.Method == http.MethodGet {
+		if !requireRead() {
+			return
+		}
 		result, err := s.screenCallsign(pid, parts[3], ctx)
 		if err != nil {
 			writeScreenError(w, err)
@@ -609,7 +658,7 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 			return
 		}
 		if adminPrincipal == nil {
-			writeScreenError(w, store.Forbidden("시스템 관리자만 프로젝트 소유자를 지정할 수 있어요"))
+			writeScreenError(w, store.Forbidden(adminOnlyMessage))
 			return
 		}
 		body, err := readScreenJSON(r)
@@ -639,6 +688,10 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 	if len(parts) == 3 && parts[2] == "callsigns" && r.Method == http.MethodPost {
 		body, err := readScreenJSON(r)
 		if err != nil {
+			writeScreenError(w, err)
+			return
+		}
+		if err := s.requireScreenScope(principal, pid); err != nil {
 			writeScreenError(w, err)
 			return
 		}
@@ -674,6 +727,10 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		}
 		if adminPrincipal == nil {
 			writeScreenError(w, store.Forbidden("콜사인 삭제는 허브 관리자만 해요"))
+			return
+		}
+		if err := s.requireScreenScope(adminPrincipal, pid); err != nil {
+			writeScreenError(w, err)
 			return
 		}
 		body, err := readScreenJSON(r)
@@ -720,6 +777,9 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		return
 	}
 	if len(parts) == 3 && parts[2] == "events" && r.Method == http.MethodGet {
+		if !requireRead() {
+			return
+		}
 		args := map[string]any{"limit": queryInt(r, "limit", 200), "after_seq": queryInt(r, "after_seq", 0)}
 		for _, key := range []string{"target_kind", "target_id"} {
 			if value := r.URL.Query().Get(key); value != "" {
@@ -735,6 +795,9 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		return
 	}
 	if len(parts) == 3 && parts[2] == "guide" && r.Method == http.MethodGet {
+		if !requireRead() {
+			return
+		}
 		result, err := s.screenGuide(pid, principal)
 		if err != nil {
 			writeScreenError(w, err)
@@ -744,10 +807,6 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		return
 	}
 	if len(parts) == 3 && parts[2] == "guide" && r.Method == http.MethodPost {
-		if principal.Kind != "callsign" || principal.ProjectID != pid {
-			writeScreenError(w, store.Forbidden("쓰기는 이 프로젝트의 콜사인 토큰으로만 해요 (화면 공용 토큰은 읽기 · 등록만)"))
-			return
-		}
 		body, err := readScreenJSON(r)
 		if err != nil {
 			writeScreenError(w, err)
@@ -757,6 +816,10 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		base, parseErr := strconv.Atoi(baseValue.String())
 		if !ok || parseErr != nil {
 			writeScreenError(w, store.InvalidField("base_version", "정수"))
+			return
+		}
+		if err := requireScreenOwn(principal, pid); err != nil {
+			writeScreenError(w, err)
 			return
 		}
 		text := ""
@@ -786,10 +849,6 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		return
 	}
 	if len(parts) == 5 && parts[2] == "guide" && parts[3] == "proposals" && r.Method == http.MethodPost {
-		if principal.Kind != "callsign" || principal.ProjectID != pid {
-			writeScreenError(w, store.Forbidden("쓰기는 이 프로젝트의 콜사인 토큰으로만 해요 (화면 공용 토큰은 읽기 · 등록만)"))
-			return
-		}
 		body, err := readScreenJSON(r)
 		if err != nil {
 			writeScreenError(w, err)
@@ -798,6 +857,10 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		approve, ok := body["approve"].(bool)
 		if !ok {
 			writeScreenError(w, store.InvalidField("approve", "true · false"))
+			return
+		}
+		if err := requireScreenOwn(principal, pid); err != nil {
+			writeScreenError(w, err)
 			return
 		}
 		result, err := s.cfg.Store.GuideDecide(store.Ctx{Now: now, Via: "ui", Principal: principal}, parts[4], approve)
@@ -809,6 +872,9 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		return
 	}
 	if len(parts) == 3 && parts[2] == "roadmap" && r.Method == http.MethodGet {
+		if !requireRead() {
+			return
+		}
 		result, err := (&tools.JudgeBridge{Store: s.cfg.Store}).RoadmapState(ctx)
 		if err != nil {
 			writeScreenError(w, err)
@@ -821,6 +887,9 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		return
 	}
 	if len(parts) == 3 && parts[2] == "orchestration" && r.Method == http.MethodGet {
+		if !requireRead() {
+			return
+		}
 		result, err := s.screenOrchestration(pid, principal, now, r)
 		if err != nil {
 			writeScreenError(w, err)
@@ -840,6 +909,10 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 			writeScreenError(w, store.InvalidField("on", "true · false"))
 			return
 		}
+		if err := requireScreenOwn(principal, pid); err != nil {
+			writeScreenError(w, err)
+			return
+		}
 		result, err := s.cfg.Store.OrchHalt(store.Ctx{Now: now, Via: "ui", Principal: principal}, on)
 		if err != nil {
 			writeScreenError(w, err)
@@ -854,6 +927,10 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 			writeScreenError(w, err)
 			return
 		}
+		if err := requireScreenOwn(principal, pid); err != nil {
+			writeScreenError(w, err)
+			return
+		}
 		action, _ := body["action"].(string)
 		session, _ := body["session"].(string)
 		callsign, _ := body["callsign"].(string)
@@ -865,7 +942,9 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		case "transfer":
 			result, err = s.cfg.Store.OrchTransfer(ctxWrite, session, callsign)
 		case "release":
-			result, err = s.cfg.Store.OrchRelease(ctxWrite, "")
+			if _, err = store.NeedOwner(ctxWrite); err == nil {
+				result, err = s.cfg.Store.OrchRelease(ctxWrite, "")
+			}
 		default:
 			err = store.InvalidField("action", "declare · transfer · release 중 하나")
 		}
@@ -890,6 +969,10 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 				return
 			}
 		}
+		if err := requireScreenOwn(principal, pid); err != nil {
+			writeScreenError(w, err)
+			return
+		}
 		result, err := s.cfg.Store.ApprovalDecide(store.Ctx{Now: now, Via: "ui", Principal: principal}, parts[4], decision, note)
 		if err != nil {
 			writeScreenError(w, err)
@@ -903,6 +986,10 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 			writeScreenError(w, err)
 			return
 		}
+		if err := requireScreenOwn(principal, pid); err != nil {
+			writeScreenError(w, err)
+			return
+		}
 		result, err := s.cfg.Store.CloseMessage(store.Ctx{Now: now, Via: "ui", Principal: principal}, parts[4])
 		if err != nil {
 			writeScreenError(w, err)
@@ -913,6 +1000,10 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 	}
 	if len(parts) == 5 && parts[2] == "orchestration" && parts[3] == "relays" && parts[4] == "invite" && r.Method == http.MethodPost {
 		if _, err := readScreenJSON(r); err != nil {
+			writeScreenError(w, err)
+			return
+		}
+		if err := requireScreenOwn(principal, pid); err != nil {
 			writeScreenError(w, err)
 			return
 		}
@@ -930,6 +1021,10 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 			writeScreenError(w, err)
 			return
 		}
+		if err := requireScreenOwn(principal, pid); err != nil {
+			writeScreenError(w, err)
+			return
+		}
 		result, err := s.cfg.Store.RelayRevoke(store.Ctx{Now: now, Via: "ui", Principal: principal}, parts[4])
 		if err != nil {
 			writeScreenError(w, err)
@@ -939,6 +1034,9 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		return
 	}
 	if len(parts) == 3 && parts[2] == "wiki" && r.Method == http.MethodGet {
+		if !requireRead() {
+			return
+		}
 		result, err := s.screenWiki(pid, r, ctx)
 		if err != nil {
 			writeScreenError(w, err)
@@ -948,6 +1046,9 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		return
 	}
 	if len(parts) == 4 && parts[2] == "knowledge" && parts[3] == "ref" && r.Method == http.MethodGet {
+		if !requireRead() {
+			return
+		}
 		ref := r.URL.Query().Get("ref")
 		result, err := s.cfg.Store.KnowledgeGet(ctx, ref)
 		if err != nil {
@@ -958,6 +1059,9 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		return
 	}
 	if len(parts) == 3 && parts[2] == "dcr" && r.Method == http.MethodGet {
+		if !requireRead() {
+			return
+		}
 		result, err := s.cfg.Store.DCRList(ctx, r.URL.Query().Get("status"))
 		if err != nil {
 			writeScreenError(w, err)
@@ -968,10 +1072,6 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 	}
 	if len(parts) == 5 && parts[2] == "dcr" && parts[4] == "decision" && r.Method == http.MethodPost {
 		// DCR 승인 · 거절 — hub_dcr_decide 와 같은 함수 (소유자만, 판단 근거 필수, 낡은 판 409).
-		if principal.Kind != "callsign" || principal.ProjectID != pid {
-			writeScreenError(w, store.Forbidden("쓰기는 이 프로젝트의 콜사인 토큰으로만 해요 (화면 공용 토큰은 읽기 · 등록만)"))
-			return
-		}
 		body, err := readScreenJSON(r)
 		if err != nil {
 			writeScreenError(w, err)
@@ -981,6 +1081,10 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		expected, parseErr := strconv.Atoi(expectedValue.String())
 		if !ok || parseErr != nil {
 			writeScreenError(w, store.InvalidField("expected_version", "정수"))
+			return
+		}
+		if err := requireScreenOwn(principal, pid); err != nil {
+			writeScreenError(w, err)
 			return
 		}
 		decision, _ := body["decision"].(string)
@@ -994,6 +1098,9 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		return
 	}
 	if len(parts) == 4 && parts[2] == "dcr" && r.Method == http.MethodGet {
+		if !requireRead() {
+			return
+		}
 		result, err := s.cfg.Store.DCRGet(ctx, parts[3])
 		if err != nil {
 			writeScreenError(w, err)
@@ -1003,6 +1110,9 @@ func (s *Server) handleProjectUIAPI(w http.ResponseWriter, r *http.Request, prin
 		return
 	}
 	if len(parts) == 4 && parts[2] == "wiki" && parts[3] == "page" && r.Method == http.MethodGet {
+		if !requireRead() {
+			return
+		}
 		result, err := s.screenWikiPage(pid, r.URL.Query().Get("path"))
 		if err != nil {
 			writeScreenError(w, err)

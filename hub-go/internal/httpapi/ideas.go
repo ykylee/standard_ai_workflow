@@ -23,6 +23,9 @@ func (s *Server) screenIdeas(r *http.Request, parts []string, read, write store.
 	if err != nil {
 		return nil, err
 	}
+	if err := requireScreenOwn(write.Principal, read.Principal.ProjectID); err != nil {
+		return nil, err
+	}
 	if len(parts) == 3 {
 		return s.cfg.Store.IdeaAdd(write, body["body"], body["request_id"], true)
 	}

@@ -28,6 +28,11 @@ func needOwner(ctx Ctx) (*Principal, error) {
 	return p, nil
 }
 
+// NeedOwner is the exported form of the orchestrator owner gate used by the screen API.
+func NeedOwner(ctx Ctx) (*Principal, error) {
+	return needOwner(ctx)
+}
+
 func (s *Store) activeSession(tx *sql.Tx, projectID string, raw any) (map[string]any, error) {
 	id, ok := raw.(string)
 	if !ok || !orchestratorSessionID.MatchString(id) {

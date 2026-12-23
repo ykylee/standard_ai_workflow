@@ -1,0 +1,240 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ykylee/standard_ai_workflow/hub-go/internal/store"
+)
+
+func expectScreenError(t *testing.T, label string, rec *httptest.ResponseRecorder, status int, message string) {
+	t.Helper()
+	if rec.Code != status {
+		t.Fatalf("%s status=%d want %d body=%s", label, rec.Code, status, rec.Body.String())
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("%s invalid JSON: %v body=%s", label, err, rec.Body.String())
+	}
+	if payload["message"] != message {
+		t.Fatalf("%s message=%q want %q body=%s", label, payload["message"], message, rec.Body.String())
+	}
+}
+
+func doCookieReq(t *testing.T, h http.Handler, method, target, tok, body string, cookie *http.Cookie) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	if tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	if strings.TrimSpace(body) != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestHTTPUIProjectPermissionParity(t *testing.T) {
+	srv, st := newTestServer(t)
+	now := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
+	jsonHeaders := map[string]string{"Content-Type": "application/json"}
+	projectA, err := st.RegisterProject(store.Ctx{Now: now, Via: "test"}, "https://github.com/acme/perm-a", "Perm A", "owner-a", "human", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pidA := projectA["project_id"].(string)
+	tokenA := projectA["token"].(string)
+	projectB, err := st.RegisterProject(store.Ctx{Now: now, Via: "test"}, "https://github.com/acme/perm-b", "Perm B", "owner-b", "human", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokenB := projectB["token"].(string)
+	agentResp := doReq(t, srv, http.MethodPost, "/v1/tools/hub_callsign_register", tokenA,
+		[]byte(fmt.Sprintf(`{"project_id":%q,"callsign":"agent-a","kind":"agent"}`, pidA)), nil)
+	if agentResp.Code != http.StatusOK {
+		t.Fatalf("agent register status=%d body=%s", agentResp.Code, agentResp.Body.String())
+	}
+	var agentJSON map[string]any
+	if err := json.Unmarshal(agentResp.Body.Bytes(), &agentJSON); err != nil {
+		t.Fatal(err)
+	}
+	agentToken := agentJSON["token"].(string)
+
+	// release requires an approved human owner; the current orchestrator callsign alone is not enough.
+	leasePath := "/api/projects/" + pidA + "/orchestration/lease"
+	declared := doReq(t, srv, http.MethodPost, leasePath, tokenA, []byte(`{"action":"declare","callsign":"agent-a"}`), jsonHeaders)
+	if declared.Code != http.StatusOK {
+		t.Fatalf("lease declare status=%d body=%s", declared.Code, declared.Body.String())
+	}
+	agentRelease := doReq(t, srv, http.MethodPost, leasePath, agentToken, []byte(`{"action":"release"}`), jsonHeaders)
+	expectScreenError(t, "agent lease release", agentRelease, http.StatusForbidden,
+		"승인된 human 소유자(owner)만 — 오케스트레이터 지정 · 인계 · 정지는 사람이 해요 (요구 R19.1)")
+	var leaseCount int
+	if err := st.DB().QueryRow("SELECT COUNT(*) FROM orchestrator_lease WHERE project_id=?", pidA).Scan(&leaseCount); err != nil {
+		t.Fatal(err)
+	}
+	if leaseCount != 1 {
+		t.Fatalf("lease should remain after agent release, count=%d", leaseCount)
+	}
+	ownerRelease := doReq(t, srv, http.MethodPost, leasePath, tokenA, []byte(`{"action":"release"}`), jsonHeaders)
+	if ownerRelease.Code != http.StatusOK || !strings.Contains(ownerRelease.Body.String(), `"released":true`) {
+		t.Fatalf("owner lease release status=%d body=%s", ownerRelease.Code, ownerRelease.Body.String())
+	}
+
+	// web screen token keeps read access and callsign registration but loses project write routes.
+	webToken, err := st.IssueHubToken("web", "screen", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	webRead := doReq(t, srv, http.MethodGet, "/api/projects/"+pidA, webToken, nil, nil)
+	if webRead.Code != http.StatusOK {
+		t.Fatalf("web project read status=%d body=%s", webRead.Code, webRead.Body.String())
+	}
+	webRegister := doReq(t, srv, http.MethodPost, "/api/projects/"+pidA+"/callsigns", webToken,
+		[]byte(`{"callsign":"web-agent","kind":"agent","label":"web"}`), jsonHeaders)
+	if webRegister.Code != http.StatusOK {
+		t.Fatalf("web callsign register status=%d body=%s", webRegister.Code, webRegister.Body.String())
+	}
+	ownMessage := "쓰기는 이 프로젝트의 콜사인 토큰으로만 해요 (화면 공용 토큰은 읽기 · 등록만)"
+	for _, tc := range []struct {
+		label string
+		path  string
+		body  string
+		code  int
+		msg   string
+	}{
+		{"web ideas post", "/api/projects/" + pidA + "/ideas", `{"body":"x"}`, http.StatusForbidden, ownMessage},
+		{"web ideas act", "/api/projects/" + pidA + "/ideas/I-0001", `{}`, http.StatusForbidden, ownMessage},
+		{"web confirmations read", "/api/projects/" + pidA + "/confirmations", "", http.StatusForbidden, ownMessage},
+		{"web confirmation decide", "/api/projects/" + pidA + "/confirmations/SR-0001", `{"decision":"approve"}`, http.StatusForbidden, ownMessage},
+		{"web guide post", "/api/projects/" + pidA + "/guide", `{"base_version":0,"body":"x"}`, http.StatusForbidden, ownMessage},
+		{"web guide decide", "/api/projects/" + pidA + "/guide/proposals/GP-0001", `{"approve":true}`, http.StatusForbidden, ownMessage},
+		{"web dcr decide", "/api/projects/" + pidA + "/dcr/D-0001/decision", `{"expected_version":1}`, http.StatusForbidden, ownMessage},
+		{"web halt", "/api/projects/" + pidA + "/orchestration/halt", `{"on":true}`, http.StatusForbidden, ownMessage},
+		{"web lease", "/api/projects/" + pidA + "/orchestration/lease", `{"action":"release"}`, http.StatusForbidden, ownMessage},
+		{"web approval decide", "/api/projects/" + pidA + "/orchestration/approvals/SR-0001", `{"decision":"approve","note":""}`, http.StatusForbidden, ownMessage},
+		{"web message close", "/api/projects/" + pidA + "/orchestration/messages/M-0001/close", `{}`, http.StatusForbidden, ownMessage},
+		{"web relay invite", "/api/projects/" + pidA + "/orchestration/relays/invite", `{}`, http.StatusForbidden, ownMessage},
+		{"web relay revoke", "/api/projects/" + pidA + "/orchestration/relays/H-1/revoke", `{}`, http.StatusForbidden, ownMessage},
+		{"web environment pairing", "/api/projects/" + pidA + "/environment-pairing", `{"callsign":"owner-a"}`, http.StatusForbidden, "해당 프로젝트 owner 콜사인으로 연결해야 해요"},
+		{"web response", "/api/projects/" + pidA + "/tasks/TASK-ANY/responses", `{}`, http.StatusForbidden, "결정 답은 콜사인 토큰으로만 써요 (화면 공용 토큰은 읽기 · 등록만)"},
+		{"web owner", "/api/projects/" + pidA + "/owner", `{"callsign":"owner-a","expected_version":0}`, http.StatusForbidden, "허브 관리자(admin 토큰 또는 관리자 계정)만 할 수 있어요"},
+		{"web callsign approve", "/api/projects/" + pidA + "/callsigns/approve-target/approve", `{}`, http.StatusForbidden, "승인은 이 프로젝트의 소유자 콜사인 토큰으로만 해요"},
+		{"web callsign delete", "/api/projects/" + pidA + "/callsigns/approve-target/delete", `{"confirm":"approve-target"}`, http.StatusForbidden, "콜사인 삭제는 허브 관리자만 해요"},
+	} {
+		var rec *httptest.ResponseRecorder
+		if tc.body == "" {
+			rec = doReq(t, srv, http.MethodGet, tc.path, webToken, nil, nil)
+		} else {
+			rec = doReq(t, srv, http.MethodPost, tc.path, webToken, []byte(tc.body), jsonHeaders)
+		}
+		expectScreenError(t, tc.label, rec, tc.code, tc.msg)
+	}
+
+	// cross-project callsign tokens get each route's documented permission error.
+	for _, tc := range []struct {
+		label string
+		path  string
+		body  string
+		code  int
+		msg   string
+	}{
+		{"cross project read", "/api/projects/" + pidA, "", http.StatusForbidden, "이 토큰의 프로젝트가 아니에요"},
+		{"cross project tasks", "/api/projects/" + pidA + "/tasks", "", http.StatusForbidden, "이 토큰의 프로젝트가 아니에요"},
+		{"cross project callsigns", "/api/projects/" + pidA + "/callsigns", "", http.StatusForbidden, "이 토큰의 프로젝트가 아니에요"},
+		{"cross project register", "/api/projects/" + pidA + "/callsigns", `{}`, http.StatusForbidden, "이 토큰의 프로젝트가 아니에요"},
+		{"cross project confirmations", "/api/projects/" + pidA + "/confirmations", "", http.StatusForbidden, ownMessage},
+		{"cross project idea", "/api/projects/" + pidA + "/ideas", `{"body":"x"}`, http.StatusForbidden, ownMessage},
+		{"cross project guide", "/api/projects/" + pidA + "/guide", `{"base_version":0}`, http.StatusForbidden, ownMessage},
+		{"cross project lease", "/api/projects/" + pidA + "/orchestration/lease", `{"action":"release"}`, http.StatusForbidden, ownMessage},
+		{"cross project environment pairing", "/api/projects/" + pidA + "/environment-pairing", `{"callsign":"owner-a"}`, http.StatusForbidden, "해당 프로젝트 owner 콜사인으로 연결해야 해요"},
+		{"cross project approve", "/api/projects/" + pidA + "/callsigns/agent-a/approve", `{}`, http.StatusForbidden, "승인은 이 프로젝트의 소유자 콜사인 토큰으로만 해요"},
+		{"cross project delete", "/api/projects/" + pidA + "/callsigns/agent-a/delete", `{"confirm":"agent-a"}`, http.StatusForbidden, "콜사인 삭제는 허브 관리자만 해요"},
+		{"cross project owner", "/api/projects/" + pidA + "/owner", `{"callsign":"owner-a","expected_version":0}`, http.StatusForbidden, "허브 관리자(admin 토큰 또는 관리자 계정)만 할 수 있어요"},
+		{"cross project response", "/api/projects/" + pidA + "/tasks/TASK-ANY/responses", `{}`, http.StatusForbidden, "이 토큰의 프로젝트가 아니에요"},
+	} {
+		var rec *httptest.ResponseRecorder
+		if tc.body == "" {
+			rec = doReq(t, srv, http.MethodGet, tc.path, tokenB, nil, nil)
+		} else {
+			rec = doReq(t, srv, http.MethodPost, tc.path, tokenB, []byte(tc.body), jsonHeaders)
+		}
+		expectScreenError(t, tc.label, rec, tc.code, tc.msg)
+	}
+	missingProject := doReq(t, srv, http.MethodGet, "/api/projects/no-such-project", webToken, nil, nil)
+	expectScreenError(t, "missing project scope", missingProject, http.StatusNotFound, "프로젝트가 없어요: no-such-project")
+
+	// project_moved wins over the token project mismatch check.
+	movedProject, err := st.RegisterProject(store.Ctx{Now: now, Via: "test"}, "https://github.com/acme/perm-moved", "Perm Moved", "owner-m", "human", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pidMoved := movedProject["project_id"].(string)
+	if _, err := st.DB().Exec("UPDATE project SET settings_json=? WHERE id=?", `{"moved":{"to":"https://new.example/hub"}}`, pidMoved); err != nil {
+		t.Fatal(err)
+	}
+	movedResp := doReq(t, srv, http.MethodGet, "/api/projects/"+pidMoved, tokenB, nil, nil)
+	if movedResp.Code != http.StatusGone || !strings.Contains(movedResp.Body.String(), `"error_code":"project_moved"`) || !strings.Contains(movedResp.Body.String(), `"to":"https://new.example/hub"`) {
+		t.Fatalf("moved project status=%d body=%s", movedResp.Code, movedResp.Body.String())
+	}
+
+	// an admin account cookie elevates a bearer callsign token even on another project.
+	adminSession, _, _, err := st.AccountEnroll(tokenA, "hub.admin", "Hub Admin", "long-test-password-123", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AccountSetAdmin("hub.admin", true, now, "test"); err != nil {
+		t.Fatal(err)
+	}
+	adminCookie := &http.Cookie{Name: "workflow_hub_session", Value: adminSession}
+	targetResp := doReq(t, srv, http.MethodPost, "/api/projects/"+pidA+"/callsigns", tokenA,
+		[]byte(`{"callsign":"approve-target","kind":"human","label":"target"}`), jsonHeaders)
+	if targetResp.Code != http.StatusOK {
+		t.Fatalf("approve target register status=%d body=%s", targetResp.Code, targetResp.Body.String())
+	}
+	approveResp := doCookieReq(t, srv, http.MethodPost, "http://127.0.0.1:8770/api/projects/"+pidA+"/callsigns/approve-target/approve", tokenB, `{}`, adminCookie)
+	if approveResp.Code != http.StatusOK {
+		t.Fatalf("admin cookie approve status=%d body=%s", approveResp.Code, approveResp.Body.String())
+	}
+	var approved int
+	if err := st.DB().QueryRow("SELECT human_approved FROM callsign WHERE project_id=? AND id=?", pidA, "approve-target").Scan(&approved); err != nil {
+		t.Fatal(err)
+	}
+	if approved != 1 {
+		t.Fatal("admin cookie approve did not approve the callsign")
+	}
+	var projectVersion int
+	if err := st.DB().QueryRow("SELECT version FROM project WHERE id=?", pidA).Scan(&projectVersion); err != nil {
+		t.Fatal(err)
+	}
+	ownerResp := doCookieReq(t, srv, http.MethodPost, "http://127.0.0.1:8770/api/projects/"+pidA+"/owner", tokenB,
+		fmt.Sprintf(`{"callsign":"owner-a","expected_version":%d}`, projectVersion), adminCookie)
+	if ownerResp.Code != http.StatusOK {
+		t.Fatalf("admin cookie owner status=%d body=%s", ownerResp.Code, ownerResp.Body.String())
+	}
+	deleteTargetResp := doReq(t, srv, http.MethodPost, "/api/projects/"+pidA+"/callsigns", tokenA,
+		[]byte(`{"callsign":"delete-target","kind":"human","label":"delete"}`), jsonHeaders)
+	if deleteTargetResp.Code != http.StatusOK {
+		t.Fatalf("delete target register status=%d body=%s", deleteTargetResp.Code, deleteTargetResp.Body.String())
+	}
+	deleteResp := doCookieReq(t, srv, http.MethodPost, "http://127.0.0.1:8770/api/projects/"+pidA+"/callsigns/delete-target/delete", tokenB, `{"confirm":"delete-target"}`, adminCookie)
+	if deleteResp.Code != http.StatusOK {
+		t.Fatalf("admin cookie delete status=%d body=%s", deleteResp.Code, deleteResp.Body.String())
+	}
+	var deleted int
+	if err := st.DB().QueryRow("SELECT COUNT(*) FROM callsign WHERE project_id=? AND id=?", pidA, "delete-target").Scan(&deleted); err != nil {
+		t.Fatal(err)
+	}
+	if deleted != 0 {
+		t.Fatal("admin cookie delete did not delete the callsign")
+	}
+}

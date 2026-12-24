@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -43,7 +44,7 @@ type Config struct {
 // Server wraps the public guide, health, bootstrap, tool, and MCP HTTP routes.
 type Server struct {
 	cfg                      Config
-	mux                      *http.ServeMux
+	mcp                      http.Handler
 	environmentRegisterMu    sync.Mutex
 	environmentRegistrations map[string][]time.Time
 }
@@ -59,44 +60,25 @@ func New(cfg Config) *Server {
 	if cfg.Clock == nil {
 		cfg.Clock = func() time.Time { return time.Now().UTC().Truncate(time.Second) }
 	}
-	s := &Server{cfg: cfg, mux: http.NewServeMux(), environmentRegistrations: map[string][]time.Time{}}
-	mcp := &mcpserver.Server{
+	s := &Server{cfg: cfg, environmentRegistrations: map[string][]time.Time{}}
+	s.mcp = &mcpserver.Server{
 		Store:      cfg.Store,
 		HubVersion: cfg.HubVersion,
 		PublicURL:  cfg.PublicURL,
 		Clock:      cfg.Clock,
 	}
 	tools.HubVersion = cfg.HubVersion
-	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
-	s.mux.HandleFunc("GET /{$}", s.handleGuidePage)
-	s.mux.HandleFunc("GET /setup.md", s.handleSetupMarkdown)
-	s.mux.HandleFunc("GET /ui", s.handleUIRedirect)
-	s.mux.HandleFunc("GET /ui/", s.handleUIStatic)
-	s.mux.HandleFunc("GET /ui/{name}", s.handleUIStatic)
-	s.mux.HandleFunc("/api", s.handleUIAPI)
-	s.mux.HandleFunc("/api/", s.handleUIAPI)
-	s.mux.HandleFunc("GET /v1/bootstrap/hub_client.py", s.handleHubClientPy)
-	s.mux.HandleFunc("POST /v1/environments/register", s.handleEnvironmentRegister)
-	s.mux.HandleFunc("POST /v1/environments/pairing", s.handleEnvironmentPairingCreate)
-	s.mux.HandleFunc("POST /v1/environments/pair", s.handleEnvironmentPair)
-	s.mux.HandleFunc("POST /v1/tools/{name}", s.handleToolHTTP)
-	s.mux.HandleFunc("POST /v1/relay/register", s.handleRelayRegister)
-	s.mux.HandleFunc("POST /v1/relay/poll", s.handleRelayPoll)
-	s.mux.HandleFunc("POST /v1/relay/result", s.handleRelayResult)
-	s.mux.HandleFunc("GET /.well-known/agent-card.json", s.handleA2ACard)
-	s.mux.HandleFunc("POST /a2a", s.handleA2A)
-	s.mux.Handle("/mcp", mcp)
 	return s
 }
 
-// ServeHTTP dispatches HTTP requests via ServeMux. API paths bypass ServeMux so its automatic
-// path-cleaning redirect does not replace Python Starlette's trailing-slash 307/404 behavior.
+// ServeHTTP dispatches like Python Starlette. API and public handlers are matched directly so
+// ServeMux path cleaning never replaces Starlette's trailing-slash 307/404 behavior.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/") {
 		s.handleUIAPI(w, r)
 		return
 	}
-	s.mux.ServeHTTP(w, r)
+	s.servePublic(w, r)
 }
 
 func (s *Server) writeHubHeaders(w http.ResponseWriter) {
@@ -114,6 +96,7 @@ func writeJSONResponse(w http.ResponseWriter, status int, payload any) {
 	_ = enc.Encode(payload)
 	body := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	w.WriteHeader(status)
 	_, _ = w.Write(body)
 }
@@ -153,6 +136,7 @@ func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handleHubClientPy(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/x-python; charset=utf-8")
+	w.Header().Set("Content-Length", strconv.Itoa(len(assets.HubClientPy)))
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.WriteString(w, assets.HubClientPy)
 }

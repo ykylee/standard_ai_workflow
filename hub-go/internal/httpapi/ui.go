@@ -2080,6 +2080,7 @@ func (s *Server) handleAccountAPI(w http.ResponseWriter, r *http.Request, now ti
 	action := strings.TrimPrefix(r.URL.Path, "/api/account/")
 	var session string
 	var account store.HubAccount
+	var details map[string]any
 	switch action {
 	case "login":
 		username, _ := body["username"].(string)
@@ -2089,9 +2090,7 @@ func (s *Server) handleAccountAPI(w http.ResponseWriter, r *http.Request, now ti
 		username, _ := body["username"].(string)
 		display, _ := body["display_name"].(string)
 		password, _ := body["password"].(string)
-		var details map[string]any
 		session, account, details, err = s.cfg.Store.AccountEnroll(bearerToken(r.Header), username, display, password, now)
-		_ = details
 	case "link":
 		cookie, cookieErr := r.Cookie("workflow_hub_session")
 		if cookieErr != nil {
@@ -2148,15 +2147,92 @@ func (s *Server) handleAccountAPI(w http.ResponseWriter, r *http.Request, now ti
 		return
 	}
 	if action == "logout" {
-		http.SetCookie(w, &http.Cookie{Name: "workflow_hub_session", Value: "", Path: origin.path, MaxAge: -1, HttpOnly: true, Secure: origin.secure, SameSite: http.SameSiteStrictMode})
+		writeSessionCookie(w, "", origin.path, origin.secure, true)
 	} else {
-		http.SetCookie(w, &http.Cookie{Name: "workflow_hub_session", Value: session, Path: origin.path, MaxAge: 30 * 24 * 3600, HttpOnly: true, Secure: origin.secure, SameSite: http.SameSiteStrictMode})
+		writeSessionCookie(w, session, origin.path, origin.secure, false)
 	}
-	var output any = account
-	if action == "logout" {
-		output = nil
+	var output any
+	switch action {
+	case "login":
+		output = map[string]any{"id": account.ID, "username": account.Username, "display_name": account.DisplayName}
+	case "enroll":
+		output = map[string]any{
+			"id": account.ID, "username": account.Username, "display_name": account.DisplayName,
+			"callsign": details["callsign"], "project_id": details["project_id"],
+		}
 	}
 	writeJSONResponse(w, http.StatusOK, map[string]any{"account": output})
+}
+
+const (
+	sessionCookieName   = "workflow_hub_session"
+	sessionCookieMaxAge = 30 * 24 * 3600
+)
+
+// writeSessionCookie reproduces Python Starlette's Response.set_cookie/delete_cookie header as
+// serialized by http.cookies.SimpleCookie: Morsel attributes are emitted in sorted key order,
+// the empty delete value is quoted, expires uses the current GMT time, and samesite stays lowercase.
+func writeSessionCookie(w http.ResponseWriter, value, path string, secure, remove bool) {
+	parts := []string{sessionCookieName + "=" + pyCookieQuote(value)}
+	if remove {
+		parts = append(parts, "expires="+time.Now().UTC().Format(http.TimeFormat))
+	}
+	parts = append(parts, "HttpOnly")
+	if remove {
+		parts = append(parts, "Max-Age=0")
+	} else {
+		parts = append(parts, "Max-Age="+strconv.Itoa(sessionCookieMaxAge))
+	}
+	parts = append(parts, "Path="+path, "SameSite=strict")
+	if secure {
+		parts = append(parts, "Secure")
+	}
+	w.Header().Add("Set-Cookie", strings.Join(parts, "; "))
+}
+
+func isPythonCookieLegal(b byte) bool {
+	if b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' {
+		return true
+	}
+	switch b {
+	case '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~', ':':
+		return true
+	}
+	return false
+}
+
+// pyCookieQuote mirrors http.cookies._quote: empty strings and values with illegal characters are
+// double-quoted (with Python-style escapes), legal token values stay bare.
+func pyCookieQuote(value string) string {
+	if value == "" {
+		return "\"\""
+	}
+	legal := true
+	for i := 0; i < len(value); i++ {
+		if !isPythonCookieLegal(value[i]) {
+			legal = false
+			break
+		}
+	}
+	if legal {
+		return value
+	}
+	var b strings.Builder
+	b.WriteByte('"')
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		switch {
+		case c == '"' || c == '\\':
+			b.WriteByte('\\')
+			b.WriteByte(c)
+		case c < 0x20 || c >= 0x7f:
+			fmt.Fprintf(&b, "\\%03o", c)
+		default:
+			b.WriteByte(c)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
 }
 
 // screenOrigin is what a browser request's Origin allows and how its session cookie is scoped.

@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
 
 	"github.com/ykylee/standard_ai_workflow/hub-go/internal/assets"
@@ -50,12 +51,16 @@ func (s *Server) handleGuidePage(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(&rows, "<section><h2>%s <small>(%s)</small></h2><p>① 등록 전</p><pre>%s</pre><p>② 셋업 뒤</p><p>%s</p></section>",
 			htmlEscape.Replace(h.name), htmlEscape.Replace(h.entryFile), htmlEscape.Replace(h.before), htmlEscape.Replace(h.after))
 	}
-	fmt.Fprintf(w, "<!doctype html><html lang=\"ko\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>워크플로우 허브</title><style>body{font-family:system-ui,sans-serif;max-width:860px;margin:2rem auto;padding:0 16px;line-height:1.55}pre{background:#f4f4f5;padding:.6rem .8rem;overflow-x:auto;white-space:pre-wrap;word-break:break-all}@media (prefers-color-scheme:dark){body{background:#111;color:#eee}pre{background:#222}}</style></head><body>")
-	fmt.Fprintf(w, "<h1>워크플로우 허브</h1><p>Hub %s · kit 호환 %s · 계약 %s · 주소 <code>%s</code> · <a href=\"ui/\">화면</a></p>", htmlEscape.Replace(s.cfg.HubVersion), htmlEscape.Replace(tools.KitVersion), htmlEscape.Replace(tools.Contract), base)
-	fmt.Fprintf(w, "<p><b>가장 쉬운 길</b>: 에이전트에게 \"<code>%s/setup.md</code> 를 읽고 이 저장소를 셋업해\" 라고 한다 (<a href=\"setup.md\">에이전트용 절차</a>).</p>", htmlEscape.Replace(strings.TrimRight(s.cfg.PublicURL, "/")))
-	fmt.Fprint(w, "<p>저장소 뿌리에서 하네스에 허브 MCP 를 등록한 뒤, 에이전트에게 \"워크플로우 허브에 이 저장소를 등록하고 셋업해\" 라고 한다. 부트스트랩 도구가 프로젝트 등록(또는 합류) · <code>.gitignore</code> 확인 · 토큰 저장 · 진입 파일 · 하네스 설정을 차례로 지시한다. 세션은 허브 MCP에 직접 연결한다. PC에서 원격으로 하네스를 실행할 때만 선택형 로컬 중계를 추가한다.</p>")
-	w.Write([]byte(rows.String()))
-	fmt.Fprint(w, "</body></html>")
+	var page strings.Builder
+	fmt.Fprintf(&page, "<!doctype html><html lang=\"ko\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>워크플로우 허브</title><style>body{font-family:system-ui,sans-serif;max-width:860px;margin:2rem auto;padding:0 16px;line-height:1.55}pre{background:#f4f4f5;padding:.6rem .8rem;overflow-x:auto;white-space:pre-wrap;word-break:break-all}@media (prefers-color-scheme:dark){body{background:#111;color:#eee}pre{background:#222}}</style></head><body>")
+	fmt.Fprintf(&page, "<h1>워크플로우 허브</h1><p>Hub %s · kit 호환 %s · 계약 %s · 주소 <code>%s</code> · <a href=\"ui/\">화면</a></p>", htmlEscape.Replace(s.cfg.HubVersion), htmlEscape.Replace(tools.KitVersion), htmlEscape.Replace(tools.Contract), base)
+	fmt.Fprintf(&page, "<p><b>가장 쉬운 길</b>: 에이전트에게 \"<code>%s/setup.md</code> 를 읽고 이 저장소를 셋업해\" 라고 한다 (<a href=\"setup.md\">에이전트용 절차</a>).</p>", htmlEscape.Replace(strings.TrimRight(s.cfg.PublicURL, "/")))
+	fmt.Fprint(&page, "<p>저장소 뿌리에서 하네스에 허브 MCP 를 등록한 뒤, 에이전트에게 \"워크플로우 허브에 이 저장소를 등록하고 셋업해\" 라고 한다. 부트스트랩 도구가 프로젝트 등록(또는 합류) · <code>.gitignore</code> 확인 · 토큰 저장 · 진입 파일 · 하네스 설정을 차례로 지시한다. 세션은 허브 MCP에 직접 연결한다. PC에서 원격으로 하네스를 실행할 때만 선택형 로컬 중계를 추가한다.</p>")
+	page.WriteString(rows.String())
+	page.WriteString("</body></html>")
+	body := page.String()
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	_, _ = w.Write([]byte(body))
 }
 
 func (s *Server) handleSetupMarkdown(w http.ResponseWriter, _ *http.Request) {
@@ -67,6 +72,7 @@ func (s *Server) handleSetupMarkdown(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprintf(&harnessLines, "- `%s` (진입 파일 `%s`) — 허브 MCP 등록: `%s`\n", h.name, h.entryFile, h.before)
 	}
 	body := strings.NewReplacer("{{BASE}}", base, "{{HUB_VERSION}}", s.cfg.HubVersion, "{{KIT_VERSION}}", tools.KitVersion, "{{HARNESS_LINES}}", harnessLines.String()).Replace(assets.SetupMarkdown)
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	_, _ = w.Write([]byte(body))
 }
 
@@ -78,6 +84,7 @@ var screenHeaders = map[string]string{
 
 func (s *Server) handleUIRedirect(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Location", "ui/")
+	w.Header().Set("Content-Length", "0")
 	w.WriteHeader(http.StatusTemporaryRedirect)
 }
 
@@ -112,6 +119,7 @@ func (s *Server) handleUIStatic(w http.ResponseWriter, r *http.Request) {
 		writeJSONResponse(w, http.StatusNotFound, map[string]any{"error_code": "not_found", "message": "없는 자산", "detail": map[string]any{}})
 		return
 	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
 }
